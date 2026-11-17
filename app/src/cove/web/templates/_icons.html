@@ -2,6 +2,7 @@
 {% macro icon(name, cls="") -%}
 <svg class="icon {{ cls }}" viewBox="0 0 24 24" aria-hidden="true">
 {%- if name == "search" %}<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/>
+{%- elif name == "more" %}<circle cx="5.5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18.5" cy="12" r="1.4"/>
 {%- elif name == "plus" %}<path d="M12 5v14M5 12h14"/>
 {%- elif name == "people" %}<circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 19.5c.8-3.3 3.4-5 6.5-5s5.7 1.7 6.5 5"/><path d="M16 5.2a3.5 3.5 0 0 1 0 6.6M18.2 14.8c1.6.8 2.8 2.4 3.3 4.7"/>
 {%- elif name == "bell" %}<path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>

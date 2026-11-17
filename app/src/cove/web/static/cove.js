@@ -8,6 +8,7 @@
      data-check="all|none" data-target="css"          tick/untick checkboxes
      data-add-row="map" / data-remove-row             repeating rows in the contact form
      data-autosubmit              on <form>: submit when one of its fields changes (workspace switcher)
+     data-scroll-end              a message thread: open at the newest message; .msg.focus: open centred on it
 */
 (function () {
   "use strict";
@@ -74,6 +75,15 @@
     if (deep && deep.tagName === "DIALOG") deep.showModal();
     // vault tree: keep the current item in view; start collapsed on phones
     var cur = document.querySelector(".tree .current"); if (cur) cur.scrollIntoView({ block: "center" });
+    // a message thread opens at its newest message, or centred on the message a link pointed at
+    var focus = document.querySelector(".thread .msg.focus");
+    if (focus) focus.scrollIntoView({ block: "center" });
+    else {
+      var end = document.querySelector("[data-scroll-end]");
+      if (end && !location.hash) { end.scrollTop = end.scrollHeight; if (end.scrollHeight <= end.clientHeight + 4) window.scrollTo(0, document.body.scrollHeight); }
+    }
+    // the open conversation stays in view in the sidebar
+    var here = document.querySelector(".chat-side [aria-current]"); if (here) here.scrollIntoView({ block: "nearest" });
     var vt = document.querySelector(".vault-tree");
     if (vt && window.matchMedia("(max-width: 900px)").matches) vt.removeAttribute("open");
   });

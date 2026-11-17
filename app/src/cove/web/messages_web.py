@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 import uuid
+import zlib
 from datetime import date, datetime, timedelta
 
 import nh3
@@ -209,7 +210,12 @@ def tapbacks(reactions: list[dict]) -> list[dict]:
     return [{**g, "by": ", ".join(g["who"])} for g in groups.values()]
 
 
-FILTERS = {"reltime": reltime, "ago": ago, "clock": clock, "day_label": day_label, "filesize": filesize,
+def hue(key) -> int:
+    """A stable 0-5 per person, so each sender in a group chat keeps one name colour."""
+    return zlib.crc32(str(key or "").encode()) % 6
+
+
+FILTERS = {"hue": hue, "reltime": reltime, "ago": ago, "clock": clock, "day_label": day_label, "filesize": filesize,
            "avatar_text": avatar_text, "msgtext": msgtext, "highlight": highlight, "jumbo": jumbo,
            "tapbacks": tapbacks}
 
@@ -268,7 +274,12 @@ def thread(request: Request, conversation_id: str, around: str = "", date: str =
     except NotFound:
         return HTMLResponse("Conversation not found", status_code=404)
     focus = around if around and any(m["id"] == around for m in t["messages"]) else ""
-    return _render(request, "messages_thread.html", date=date, **_thread_ctx(t, q, focus))
+    try:            # the conversation list beside the thread (desktop); the thread works without it
+        side = messages.list_conversations(None, None, None, None, False, False, None, 60)["items"]
+    except Exception:  # noqa: BLE001
+        side = []
+    return _render(request, "messages_thread.html", date=date, side=side,
+                   start_at_end=not (pivot or older_than or newer_than), **_thread_ctx(t, q, focus))
 
 
 @router.get("/messages/c/{conversation_id}/page", response_class=HTMLResponse)

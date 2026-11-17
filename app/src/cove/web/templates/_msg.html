@@ -23,46 +23,50 @@
 {%- else -%}<span class="who raw">unknown</span>{%- endif -%}
 {%- endmacro %}
 
-{#- One conversation in a list. `href` overrides the link (e.g. jump to the waiting message). -#}
-{% macro conv_row(c, href=None) -%}
+{#- One conversation in a list. `href` overrides the link (e.g. jump to the waiting message); `current` marks the
+    open thread in the sidebar; `compact` drops the tag line. -#}
+{% macro conv_row(c, href=None, current=None, compact=False) -%}
 {%- set others = c.participants -%}
 {%- set solo = others[0] if others|length == 1 else None -%}
 {%- set unknown_solo = c.kind == 'direct' and solo and not solo.known and not c.has_title -%}
-<li><a class="conv-row {{ 'is-waiting' if c.waiting_since }} {{ 'unknown' if unknown_solo }}" href="{{ href or c.url }}">
+<li><a class="conv-row {{ 'is-waiting' if c.waiting_since }} {{ 'unknown' if unknown_solo }}" href="{{ href or c.url }}" {% if current and current == c.id %}aria-current="page"{% endif %}>
   {% if c.kind == 'group' %}{{ avatar(None, group=(c.title|initials if c.has_title else '')) }}{% else %}{{ avatar(solo or {'label': c.title}) }}{% endif %}
   <span class="conv-main">
     <span class="conv-top">
       <span class="conv-name {{ 'mono' if unknown_solo }}">{{ c.title }}</span>
-      {% if unknown_solo %}<span class="tag-unknown">unknown sender</span>{% endif %}
+      <time class="conv-time" datetime="{{ c.last_message_at }}">{{ c.last_message_at|reltime }}</time>
     </span>
+    <span class="conv-bottom">
     <span class="conv-preview">
       {%- set L = c.last -%}
       {%- if not L %}<em>No messages</em>
       {%- else %}{% if L.from_me %}<span class="by">You:</span> {% elif c.kind == 'group' %}<span class="by">{{ L.by.split(' ')[0] }}:</span> {% endif %}
         {%- if L.retracted %}<em>Unsent a message</em>
-        {%- elif L.sensitive %}<span class="tag-otp">one-time code</span>
+        {%- elif L.sensitive %}<em>One-time code</em>
         {%- elif L.body %}{{ L.body }}
         {%- elif L.attachments %}{{ icon('clip') }} {{ L.attachments }} attachment{{ 's' if L.attachments != 1 }}
         {%- elif L.kind == 'call' %}Call
         {%- else %}<em>Sent something</em>{% endif %}
       {%- endif -%}
     </span>
+    {% if c.waiting_since %}<span class="turn-dot" title="Your turn: they wrote last, {{ c.waiting_since|ago }}"><span class="sr-only">Your turn</span></span>{% endif %}
+    </span>
+    {% if not compact %}
     <span class="conv-tags">
       {{ platform(c.platform) }}
-      {% if c.kind == 'group' %}<span class="plat grp" title="Group chat with {{ others|length }} others">Group · {{ others|length + 1 }}</span>{% endif %}
-      {% if c.unresolved and not unknown_solo %}<span class="tag-unknown" title="People in this chat who aren't in People yet">{{ c.unresolved }} unknown</span>{% endif %}
-      {% if not c.agent_visible %}<span class="plat ghost" title="Agents can't see this conversation">{{ icon('shield') }} private</span>{% endif %}
-      {% if c.archived %}<span class="plat ghost">archived</span>{% endif %}
+      {% if c.kind == 'group' %}<span class="plat" title="Group chat">{{ icon('people') }}{{ others|length + 1 }}</span>{% endif %}
+      {% if unknown_solo %}<span class="tag-unknown">not in People</span>
+      {% elif c.unresolved %}<span class="tag-unknown" title="People in this chat who aren't in People yet">{{ c.unresolved }} not in People</span>{% endif %}
+      {% if not c.agent_visible %}<span class="plat" title="Agents can't see this conversation">{{ icon('shield') }}private</span>{% endif %}
+      {% if c.archived %}<span class="plat">archived</span>{% endif %}
     </span>
-  </span>
-  <span class="conv-aside">
-    <time class="conv-time" datetime="{{ c.last_message_at }}">{{ c.last_message_at|reltime }}</time>
-    {% if c.waiting_since %}<span class="your-turn" title="They wrote last, {{ c.waiting_since|ago }}">Your turn</span>{% endif %}
+    {% endif %}
   </span>
 </a></li>
 {%- endmacro %}
 
-{#- Days → runs → messages. Used by the thread page and by its "load earlier/later" fragments. -#}
+{#- Days → runs → messages. Used by the thread page and by its "load earlier/later" fragments. Each bubble carries its
+    own time (and "edited"), like a phone does; a run is one sender's messages less than ten minutes apart. -#}
 {% macro thread_days(days, C, by_id, q='', focus='', skip_first_sep=False, back='') -%}
 {%- for d in days %}
   {%- if not (loop.first and skip_first_sep) %}
@@ -76,33 +80,31 @@
     <div class="run {{ 'me' if run.from_me else 'them' }} {{ 'with-av' if group_them }}">
       {%- if group_them %}{{ avatar(run.sender, 'sm') }}{% endif %}
       <div class="run-body">
-      {%- if group_them %}<div class="run-who">{{ who(run.sender, link=True, back=back) }}</div>{% endif %}
       {%- for m in run.messages %}
         {%- set tb = m.reactions|tapbacks %}
         {%- set big = not m.retracted and not m.is_sensitive and m.body|jumbo %}
         <article class="msg {{ 'focus' if m.id == focus }} {{ 'has-tb' if tb }}" id="m-{{ m.id }}" aria-label="{{ 'You' if m.is_from_me else (m.sender.label if m.sender else 'unknown') }}, {{ m.at.strftime('%-d %B %H:%M') }}">
           <div class="bubble {{ 'unsent' if m.retracted }} {{ 'jumbo' if big }} {{ 'otp' if m.is_sensitive and not m.retracted }}" title="{{ m.at.strftime('%A %-d %B %Y, %H:%M') }}">
+            {%- if group_them and loop.first %}<span class="b-who n{{ (run.sender.contact_ref or run.sender.handle_id if run.sender else '')|hue }}">{{ who(run.sender, link=True, back=back) }}</span>{% endif %}
             {%- if m.reply_to_id and by_id.get(m.reply_to_id) %}{% set r = by_id[m.reply_to_id] %}
-            <a class="quote" href="#m-{{ r.id }}"><span class="q-who">{{ 'You' if r.is_from_me else (r.sender.label if r.sender else 'unknown') }}</span> <span class="q-text">{{ (r.body or 'attachment')|truncate(90) }}</span></a>
-            {%- elif m.reply_to_id %}<span class="quote faded">Reply to an earlier message</span>{% endif %}
+            <a class="quote" href="#m-{{ r.id }}"><span class="q-who">{{ 'You' if r.is_from_me else (r.sender.label if r.sender else 'unknown') }}</span><span class="q-text">{{ (r.body or 'attachment')|truncate(90) }}</span></a>
+            {%- elif m.reply_to_id %}<span class="quote faded"><span class="q-text">Reply to an earlier message</span></span>{% endif %}
             {%- if m.retracted %}<span class="unsent-text">{{ 'You' if m.is_from_me else (m.sender.label if m.sender else 'They') }} unsent a message</span>
             {%- elif m.is_sensitive %}
-              <details class="otp-box"><summary><span class="tag-otp">one-time code</span> <span class="otp-note">hidden from agents</span> <span class="otp-show">show</span></summary><div class="text">{{ m.body|msgtext }}</div></details>
+              <details class="otp-box"><summary>{{ icon('shield') }}<span>One-time code</span><span class="otp-show">Show</span></summary><div class="text">{{ m.body|msgtext }}</div><span class="otp-note">Hidden from agents</span></details>
             {%- else %}
-              {%- if m.body %}<div class="text">{{ m.body|msgtext(q) }}</div>{% endif %}
               {%- for a in m.attachments %}<span class="att">{{ icon('clip') }}<span class="att-name">{{ a.filename or 'attachment' }}</span>{% if a.size %}<span class="att-size">{{ a.size|filesize }}</span>{% endif %}</span>{% endfor %}
-              {%- if m.kind == 'attachment' and not m.attachments %}<span class="att faded">{{ icon('clip') }}<span class="att-name">media not in the export</span></span>{% endif %}
+              {%- if m.kind == 'attachment' and not m.attachments %}<span class="att faded">{{ icon('clip') }}<span class="att-name">Media not in the export</span></span>{% endif %}
               {%- if m.kind == 'call' %}<span class="att">{{ icon('chat') }}<span class="att-name">Call</span></span>{% endif %}
-              {%- if m.kind == 'sticker' and not m.body %}<span class="att">sticker</span>{% endif %}
+              {%- if m.kind == 'sticker' and not m.body %}<span class="att">Sticker</span>{% endif %}
+              {%- if m.body %}<span class="text">{{ m.body|msgtext(q) }}</span>{% endif %}
             {%- endif %}
-            {%- if m.edited_at and not m.retracted %}<span class="flag" title="Edited {{ m.edited_at|dt }}">edited</span>{% endif %}
+            <span class="stamp">{% if m.edited_at and not m.retracted %}<span title="Edited {{ m.edited_at|dt }}">edited</span> {% endif %}<time datetime="{{ m.sent_at }}">{{ m.sent_at|clock }}</time></span>
           </div>
           {%- if tb %}<ul class="tapbacks" aria-label="Reactions">{% for g in tb %}<li class="{{ 'mine' if g.mine }}" title="{{ g.by }}"><span aria-hidden="true">{{ g.emoji }}</span>{% if g.count > 1 %}<b>{{ g.count }}</b>{% endif %}<span class="sr-only"> from {{ g.by }}</span></li>{% endfor %}</ul>{% endif %}
           {%- if m.id == focus %}<span class="focus-tag">{{ 'Search result' if q else 'Linked message' }}</span>{% endif %}
         </article>
       {%- endfor %}
-        {%- set end = run.messages[-1] %}
-        <div class="run-time"><a href="#m-{{ end.id }}" title="Link to this message"><time datetime="{{ end.sent_at }}">{{ end.sent_at|clock }}</time></a>{% if run.messages|length > 1 and run.messages[0].at.strftime('%H:%M') != end.at.strftime('%H:%M') %}<span class="sr-only"> (from {{ run.messages[0].sent_at|clock }})</span>{% endif %}</div>
       </div>
     </div>
     {%- endif %}
@@ -113,11 +115,11 @@
 {% macro load_more(C, t, first, last, which, q='') -%}
 {%- if which == 'older' and t.has_before and first %}
 <div class="load-more" id="load-older">
-  <a class="btn secondary" href="/messages/c/{{ C.id }}?older_than={{ first.id }}" hx-get="/messages/c/{{ C.id }}/page?older_than={{ first.id }}{% if q %}&q={{ q|urlencode }}{% endif %}" hx-target="#load-older" hx-swap="outerHTML">{{ icon('arrow-left') }}Load earlier messages</a>
+  <a class="pill-btn" href="/messages/c/{{ C.id }}?older_than={{ first.id }}" hx-get="/messages/c/{{ C.id }}/page?older_than={{ first.id }}{% if q %}&q={{ q|urlencode }}{% endif %}" hx-target="#load-older" hx-swap="outerHTML">{{ icon('arrow-left') }}Earlier messages</a>
 </div>
 {%- elif which == 'newer' and t.has_after and last %}
 <div class="load-more" id="load-newer">
-  <a class="btn secondary" href="/messages/c/{{ C.id }}?newer_than={{ last.id }}" hx-get="/messages/c/{{ C.id }}/page?newer_than={{ last.id }}{% if q %}&q={{ q|urlencode }}{% endif %}" hx-target="#load-newer" hx-swap="outerHTML">Load later messages</a>
+  <a class="pill-btn" href="/messages/c/{{ C.id }}?newer_than={{ last.id }}" hx-get="/messages/c/{{ C.id }}/page?newer_than={{ last.id }}{% if q %}&q={{ q|urlencode }}{% endif %}" hx-target="#load-newer" hx-swap="outerHTML">Later messages</a>
 </div>
 {%- endif %}
 {%- endmacro %}
