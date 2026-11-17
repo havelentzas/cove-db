@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cove.invalid/contracts/identity.create.v1.json",
+  "title": "identity.create v1",
+  "description": "Create a new person record from what another service knows about them (a display name, and the phone numbers or emails they write from). A write: the provider checks its own write scope (People: people:write) and records it under the caller's name. Never called automatically; only when the user (or an agent acting for them) asks.",
+  "$defs": {
+    "ref": {
+      "type": "string",
+      "pattern": "^cove:[a-z][a-z0-9_]*/[a-z_]+/[A-Za-z0-9._:-]+$"
+    }
+  },
+  "input": {
+    "type": "object",
+    "required": [
+      "identifiers"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "name": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 200,
+        "description": "Full display name, if known"
+      },
+      "identifiers": {
+        "type": "array",
+        "maxItems": 10,
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 320
+        },
+        "description": "Phone numbers or emails; anything else is ignored"
+      },
+      "note": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 500,
+        "description": "Where this came from, e.g. 'Added from Messages'"
+      }
+    }
+  },
+  "output": {
+    "type": "object",
+    "required": [
+      "ref",
+      "label",
+      "url"
+    ],
+    "properties": {
+      "ref": {
+        "$ref": "#/$defs/ref"
+      },
+      "label": {
+        "type": "string"
+      },
+      "url": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "identifiers": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

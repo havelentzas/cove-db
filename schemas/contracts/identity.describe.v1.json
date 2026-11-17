@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://cove.invalid/contracts/identity.describe.v1.json",
   "title": "identity.describe v1",
-  "description": "Describe refs the provider owns; refs it doesn't know are left out. aliases (optional) are other names the thing goes by.",
+  "description": "Describe refs the provider owns; refs it doesn't know are left out. aliases (optional) are other names the thing goes by. identifiers (optional) are the phone numbers (E.164) and lower-case emails on the record, so a consumer can tell whether an address it knows is already there.",
   "$defs": {
     "ref": {
       "type": "string",
@@ -58,6 +58,12 @@
           ]
         },
         "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "identifiers": {
           "type": "array",
           "items": {
             "type": "string"

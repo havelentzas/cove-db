@@ -1,9 +1,17 @@
 """People on the fabric (docs/fabric.md): what People shares with other services.
 
 Provides identity.resolve (phone, email and name → contact refs), identity.describe, timeline.items (logged
-conversations), search.query and activity.last_contact (from logged conversations). Every function runs as
-the caller and only after the fabric checked `people:read`. People *consumes* activity.last_contact from
-Messages, optionally (cove.crm.service: `_message_activity`).
+conversations), search.query and activity.last_contact (from logged conversations). Every read runs as the
+caller and only after the fabric checked `people:read`.
+
+People is also the address book other services can *propose* changes to, through two write capabilities that
+need `people:write` and go through cove.crm.service like every other People write (validation, versions, audit
+under the caller's name, events): identity.create (a new contact from a sender's name and number or email) and
+identity.add_identifier (one more number or email on an existing card). Nothing calls them automatically; they
+run when the user (or an agent acting for them) asks.
+
+People *consumes* activity.last_contact from Messages, optionally (cove.crm.service: `_message_activity`), and
+activity.summary for the Messages panel on a contact page (cove.web.panels).
 """
 
 from __future__ import annotations
@@ -12,9 +20,10 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from cove import db, fabric, phones
+from cove import context, db, fabric, phones
 from cove.cursors import decode as decode_cursor, encode as encode_cursor
 from cove.crm.service import _parse_dt
+from cove.templating import new_id
 
 KEY = "people"
 
@@ -37,6 +46,13 @@ def _contact_ids(refs: list[str], kind: str = "contact") -> list[uuid.UUID]:
             except ValueError:
                 pass
     return out
+
+
+def _identifiers(emails: list[str] | None, numbers: list[str] | None) -> list[str]:
+    """A card's addresses in the canonical form other services use: E.164 phones, lower-case emails."""
+    out = [e.lower() for e in emails or [] if e]
+    out += [n for n in (phones.phone(p) for p in numbers or [] if p) if n]
+    return sorted(set(out))
 
 
 def _aliases(card: dict) -> list[str]:
@@ -97,13 +113,14 @@ def describe(refs: list[str]) -> list[dict]:
     out = []
     with db.conn() as c:
         for r in c.execute(
-                """SELECT o.id, o.display_name, o.tags, c.card, o.archived_at
+                """SELECT o.id, o.display_name, o.tags, c.card, o.archived_at, c.emails, c.phones
                      FROM crm.contact_overview o JOIN crm.contacts c USING (id) WHERE o.id = ANY(%s)""", (ids,)):
             org = next((v.get("name") for v in (r["card"].get("organizations") or {}).values() if v.get("name")), None)
             summary = " · ".join(x for x in [org, ", ".join(r["tags"]) or None,
                                              "archived" if r["archived_at"] else None] if x) or None
             out.append({"ref": contact_ref(r["id"]), "label": r["display_name"], "kind": "contact",
-                        "url": f"/contacts/{r['id']}", "summary": summary, "aliases": _aliases(r["card"])})
+                        "url": f"/contacts/{r['id']}", "summary": summary, "aliases": _aliases(r["card"]),
+                        "identifiers": _identifiers(r["emails"], r["phones"])})
         for r in c.execute("SELECT id, summary, kind, occurred_at FROM crm.interactions WHERE id = ANY(%s)", (iids,)):
             out.append({"ref": fabric.ref(KEY, "interaction", r["id"]), "label": r["summary"], "kind": "interaction",
                         "url": None, "summary": f"{r['kind']} on {r['occurred_at']:%Y-%m-%d}"})
@@ -181,14 +198,73 @@ def last_contact(refs: list[str]) -> dict:
                                            "channel": r["kind"]} for r in rows}
 
 
+# ---------------------------------------------------------------- identity.create / identity.add_identifier (writes)
+def _actor() -> str:
+    p = context.current()
+    return p.actor if p else "fabric"
+
+
+def _split(identifiers: list[str]) -> tuple[list[str], list[str]]:
+    """(emails, phone numbers) in canonical form; anything that is neither is dropped."""
+    emails, numbers = set(), set()
+    for raw in identifiers or []:
+        raw = (raw or "").strip()
+        if phones.email(raw):
+            emails.add(phones.email(raw))
+        elif phones.looks_like_phone(raw) and phones.phone(raw):
+            numbers.add(phones.phone(raw))
+    return sorted(emails), sorted(numbers)
+
+
+def create(identifiers: list[str], name: str | None = None, note: str | None = None) -> dict:
+    """A new contact from a name and the numbers/emails someone writes from, through the People service layer
+    (validated, audited under the caller's name, published as people.contact.created)."""
+    from cove.crm import service as svc
+    emails, numbers = _split(identifiers)
+    name = (name or "").strip() or None
+    if not (name or emails or numbers):
+        raise svc.Invalid("a new contact needs a name, a phone number or an email")
+    card = svc.build_card(full_name=name, emails=emails, phones=numbers, notes=(note or "").strip() or None)
+    c = svc.create_contact(card, _actor())
+    return {"ref": contact_ref(c["id"]), "label": c["display_name"], "url": f"/contacts/{c['id']}",
+            "identifiers": sorted({*emails, *numbers})}
+
+
+def add_identifier(ref: str, identifier: str, label: str | None = None) -> dict:
+    """Put one more phone number or email on a contact's card, unless it's already there."""
+    from cove.crm import service as svc
+    ids = _contact_ids([ref])
+    if not ids:
+        raise svc.NotFound(f"{ref} is not a People contact")
+    emails, numbers = _split([identifier])
+    if not (emails or numbers):
+        raise svc.Invalid(f"{identifier!r} is not a phone number or an email")
+    value = (emails or numbers)[0]
+    c = svc.get_contact(ids[0], interactions=0)
+    card = c["card"]
+    have = _identifiers([v.get("address") for v in (card.get("emails") or {}).values() if isinstance(v, dict)],
+                        [v.get("number") for v in (card.get("phones") or {}).values() if isinstance(v, dict)])
+    out = {"ref": contact_ref(c["id"]), "identifier": value, "url": f"/contacts/{c['id']}"}
+    if value in have:
+        return {**out, "added": False}
+    prop, key = ("emails", "address") if emails else ("phones", "number")
+    entry: dict[str, Any] = {key: value}
+    if label and label.strip():
+        entry["label"] = label.strip()[:40]
+    svc.update_contact(c["id"], {prop: {new_id(card.get(prop) or {}, prop[0]): entry}}, c["version"], _actor())
+    return {**out, "added": True}
+
+
 # Providers are checked by the fabric before it calls them, and again here for direct callers.
 from cove.auth import policy as _policy  # noqa: E402
 
-_policy.guard(__name__, {_policy.PURE: ['contact_ref'], 'people:read': ['resolve', 'describe', 'timeline', 'search', 'last_contact']})
+_policy.guard(__name__, {_policy.PURE: ['contact_ref'],
+                         'people:read': ['resolve', 'describe', 'timeline', 'search', 'last_contact'],
+                         'people:write': ['create', 'add_identifier']})
 
 
-def _cap(name, fn, description):
-    return fabric.Capability(name, fn, "people:read", description)
+def _cap(name, fn, description, scope="people:read"):
+    return fabric.Capability(name, fn, scope, description)
 
 
 MANIFEST = fabric.register(fabric.Manifest(
@@ -199,7 +275,11 @@ MANIFEST = fabric.register(fabric.Manifest(
         "timeline.items": _cap("timeline.items", timeline, "Logged conversations (calls, meetings, messages)"),
         "search.query": _cap("search.query", search, "Contacts and logged conversations"),
         "activity.last_contact": _cap("activity.last_contact", last_contact, "Last logged conversation per contact"),
+        "identity.create": _cap("identity.create", create, "Add someone new, from a name and a number or email",
+                                "people:write"),
+        "identity.add_identifier": _cap("identity.add_identifier", add_identifier,
+                                        "Add a number or email to someone's card", "people:write"),
     },
-    consumes=("activity.last_contact",),
+    consumes=("activity.last_contact", "activity.summary"),
     publishes=("people.contact.created", "people.contact.updated", "people.contact.archived"),
 ))

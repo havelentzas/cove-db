@@ -286,6 +286,13 @@ def describe() -> list[dict]:
     return out
 
 
+def can(capability: str, provider: str) -> bool:
+    """Whether `provider` offers `capability` to the current principal right now (installed, turned on, and the
+    caller has its scope). For deciding whether to show a button; the call itself can still come back Unavailable."""
+    cap = next((c for s, c in providers(capability) if s == provider), None)
+    return cap is not None and _precheck(provider, cap, _states()) is None
+
+
 def caller_is_agent() -> bool:
     """True for MCP and personal-token API callers: they never see hidden or sensitive data."""
     p = context.current()
@@ -298,5 +305,5 @@ _policy.guard(__name__, {
     _policy.PURE: ["coverage", "ref", "parse_ref", "register", "unregister", "manifests", "providers", "contracts",
                    "caller_is_agent"],
     # each capability checks its own scope; these only orchestrate
-    None: ["ask", "gather", "describe"],
+    None: ["ask", "gather", "describe", "can"],
 })
