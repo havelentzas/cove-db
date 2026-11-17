@@ -1,60 +1,65 @@
 {% extends "messages_base.html" %}
 {% from "_coverage.html" import coverage %}
-{% set C = t.conversation %}
+{% from "_msg.html" import avatar, who, platform, thread_days, load_more with context %}
 {% block title %}{{ C.title }}{% endblock %}
 {% block page_class %}narrow{% endblock %}
 {% block body %}
-<div class="page-head thread-head">
-  <div style="flex:1 1 320px">
-    <a class="small muted" href="/messages" style="text-decoration:none">{{ icon('arrow-left') }} Conversations</a>
-    <h1>{{ C.title }}</h1>
-    <div class="who">
-      {% for p in C.participants %}
-        {% if p.contact_ref and p.contact_ref.startswith('cove:people/contact/') %}<a class="chip" href="/contacts/{{ p.contact_ref.split('/')[-1] }}">{{ p.label }}</a>{% else %}<a class="chip unresolved" href="/messages/senders?state=&q={{ p.value|urlencode }}" title="Not linked to anyone in People">{{ p.label }}</a>{% endif %}
-      {% endfor %}
-      <span class="eyebrow">{{ PLATFORMS.get(C.platform, C.platform) }} · {{ C.message_count }} message{{ 's' if C.message_count != 1 }}</span>
+{% set others = C.participants %}
+{% set solo = others[0] if C.kind == 'direct' and others|length == 1 else None %}
+{% set here = request.url.path %}
+<header class="thread-head">
+  <a class="back-link" href="/messages">{{ icon('arrow-left') }} Conversations</a>
+  <div class="thread-id">
+    {% if C.kind == 'group' %}{{ avatar(None, 'lg', group=(C.title|initials if C.has_title else '')) }}{% else %}{{ avatar(solo or {'label': C.title}, 'lg') }}{% endif %}
+    <div class="thread-title">
+      <h1 class="{{ 'mono-title' if solo and not solo.known and not C.has_title }}">{{ C.title }}</h1>
+      <div class="thread-meta">
+        {{ platform(C.platform) }}
+        {% if C.kind == 'group' %}<span class="plat grp">Group · {{ others|length + 1 }}</span>{% endif %}
+        <span class="count-label">{{ '{:,}'.format(C.message_count) }} message{{ 's' if C.message_count != 1 }}</span>
+        {% if solo and solo.known and solo.contact_url %}<a class="plat link" href="{{ solo.contact_url }}">{{ icon('people') }} In People</a>{% endif %}
+        {% if solo and not solo.known %}<span class="tag-unknown">unknown sender</span>{% endif %}
+        {% if solo and solo.value != C.title %}<span class="mono xs muted">{{ solo.value[5:] if solo.value.startswith('name:') else solo.value }}</span>{% endif %}
+      </div>
     </div>
   </div>
-  <div class="actions">
-    <form method="get" action="" class="jump"><label class="sr-only" for="jump">Jump to date</label><input id="jump" type="date" name="date" value="{{ date }}"><button class="secondary" type="submit">Go</button></form>
+  {% if solo and not solo.known and not solo.contact_ref and (can_link or can_create) %}
+  <div class="who-cta">
+    <p><strong>Who's this?</strong> {{ solo.label }} isn't in People yet. Link them to someone you know, or add them, and their name shows up everywhere.</p>
+    <a class="btn" href="/messages/senders/{{ solo.handle_id }}?back={{ here|urlencode }}">{{ icon('user-plus') }}Link or add to People</a>
+  </div>
+  {% endif %}
+  {% if C.kind == 'group' %}
+  <div class="people-strip" aria-label="In this chat">
+    {% for p in others %}
+      {% if p.known %}<a class="person-chip" href="{{ p.contact_url or '#' }}">{{ avatar(p, 'xs') }}<span>{{ p.label }}</span></a>
+      {% elif can_link or can_create %}<a class="person-chip unknown" href="/messages/senders/{{ p.handle_id }}?back={{ here|urlencode }}" title="Not in People yet: link or add">{{ avatar(p, 'xs') }}<span>{{ p.label }}</span><span class="chip-act">{{ icon('link') }}</span></a>
+      {% else %}<span class="person-chip unknown">{{ avatar(p, 'xs') }}<span>{{ p.label }}</span></span>{% endif %}
+    {% endfor %}
+    {% if C.unresolved and (can_link or can_create) %}<span class="strip-note">{{ C.unresolved }} not in People yet</span>{% endif %}
+  </div>
+  {% endif %}
+  <div class="thread-tools">
+    <form method="get" action="" class="jump"><label for="jump">{{ icon('calendar') }}<span>Jump to</span></label><input id="jump" type="date" name="date" value="{{ date }}"><button class="secondary" type="submit">Go</button></form>
     {% if can_write %}
     <form method="post" action="/messages/c/{{ C.id }}/agents">{{ csrf_field() }}<input type="hidden" name="visible" value="{{ 'false' if C.agent_visible else 'true' }}">
-      <button class="{{ 'secondary' if C.agent_visible else '' }}" type="submit" title="{{ 'Agents can read this conversation' if C.agent_visible else 'Agents can’t see this conversation' }}">{{ icon('shield') }}{{ 'Hide from agents' if C.agent_visible else 'Show to agents' }}</button></form>
-    <form method="post" action="/messages/c/{{ C.id }}/archive">{{ csrf_field() }}<input type="hidden" name="archived" value="{{ 'false' if C.archived else 'true' }}"><button class="ghost" type="submit">{{ 'Unarchive' if C.archived else 'Archive' }}</button></form>
+      <button class="ghost" type="submit" title="{{ 'Agents can read this conversation' if C.agent_visible else 'Agents can’t see this conversation' }}">{{ icon('shield') }}{{ 'Hide from agents' if C.agent_visible else 'Show to agents' }}</button></form>
+    <form method="post" action="/messages/c/{{ C.id }}/archive">{{ csrf_field() }}<input type="hidden" name="archived" value="{{ 'false' if C.archived else 'true' }}"><button class="ghost" type="submit">{{ icon('archive') }}{{ 'Unarchive' if C.archived else 'Archive' }}</button></form>
     {% endif %}
   </div>
-</div>
-{% if not C.agent_visible %}<div class="notice" role="status">Hidden from agents. Only you see this conversation.</div>{% endif %}
+</header>
+{% if not C.agent_visible %}<div class="notice" role="status">{{ icon('shield') }} Hidden from agents. Only you see this conversation.</div>{% endif %}
+{% if q %}<div class="notice" role="status">{{ icon('search') }} Showing “{{ q }}” in this conversation. <a href="/messages/c/{{ C.id }}">Back to the latest</a></div>{% endif %}
 {{ coverage(t.coverage) }}
 
-{% if t.has_before and t.messages %}<p class="older"><a class="btn secondary" href="?around={{ t.messages[0].id }}&before=100">{{ icon('arrow-left') }} Earlier messages</a></p>{% endif %}
-<div class="thread">
-{% for d in days %}
-  <div class="day-sep" id="d-{{ d.day }}"><span>{{ d.day.strftime('%A %-d %B %Y') }}</span></div>
-  {% for m in d.messages %}
-  <div class="msg {{ 'me' if m.is_from_me else 'them' }} kind-{{ m.kind }} {{ 'focus' if m.id == around }}" id="m-{{ m.id }}">
-    {% if m.kind == 'system' %}
-      <div class="sys small muted">{{ m.body or 'Conversation update' }} · {{ m.sent_at|dt }}</div>
-    {% else %}
-    {% if not m.is_from_me and C.kind == 'group' %}<div class="from mono xs">{{ m.sender.label }}</div>{% endif %}
-    <div class="bubble">
-      {% if m.retracted %}<span class="muted small"><em>Unsent</em></span>
-      {% elif m.is_sensitive %}<details class="sensitive"><summary><span class="chip">one-time code</span> hidden from agents · show</summary><div class="text">{{ m.body }}</div></details>
-      {% else %}
-        {% if m.body %}<div class="text">{{ m.body }}</div>{% endif %}
-        {% for a in m.attachments %}<div class="att mono xs">{{ icon('download') }} {{ a.filename or 'media' }}{% if a.size %} · {{ (a.size / 1024)|round(1) }} KB{% endif %}</div>{% endfor %}
-        {% if m.kind == 'attachment' and not m.attachments %}<div class="att mono xs">media not included in the export</div>{% endif %}
-        {% if m.kind == 'call' %}<div class="att mono xs">{{ icon('chat') }} call</div>{% endif %}
-      {% endif %}
-    </div>
-    <div class="meta mono xs"><a href="#m-{{ m.id }}" title="Link to this message">{{ m.sent_at|dt }}</a>{% if m.edited_at %} · edited{% endif %}</div>
-    {% if m.reactions %}<div class="reactions">{% for r in m.reactions %}<span class="chip" title="{{ r.by }}">{{ r.emoji or {'love': '♥', 'like': '👍', 'dislike': '👎', 'laugh': 'ha', 'emphasize': '!!', 'question': '?'}.get(r.type, r.type) }} {{ r.by }}</span>{% endfor %}</div>{% endif %}
-    {% endif %}
-  </div>
-  {% endfor %}
-{% else %}
-  <div class="empty"><div class="display">Nothing here yet</div></div>
-{% endfor %}
-</div>
-{% if t.has_after and t.messages %}<p class="older"><a class="btn secondary" href="?around={{ t.messages[-1].id }}">Later messages</a></p>{% endif %}
+<section class="thread" aria-label="Messages with {{ C.title }}">
+  {{ load_more(C, t, first, last, 'older', q) }}
+  {% if days %}
+    {{ thread_days(days, C, by_id, q, focus, back=here) }}
+  {% else %}
+    <div class="empty"><div class="display">Nothing here yet</div><p class="small">{% if date %}No messages around {{ date }}.{% endif %}</p></div>
+  {% endif %}
+  {{ load_more(C, t, first, last, 'newer', q) }}
+</section>
+{% if t.has_after %}<p class="thread-foot"><a class="btn ghost" href="/messages/c/{{ C.id }}">Jump to the latest</a></p>{% endif %}
 {% endblock %}

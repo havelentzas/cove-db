@@ -1,5 +1,6 @@
 {% extends "messages_base.html" %}
 {% from "_coverage.html" import coverage %}
+{% from "_msg.html" import conv_row with context %}
 {% block title %}Needs a reply{% endblock %}
 {% block body %}
 <div class="page-head"><div>
@@ -9,14 +10,10 @@
 </div></div>
 {{ coverage(res.coverage) }}
 {% if res['items'] %}
-<ul class="list convs">
+<ul class="inbox" aria-label="Waiting on you">
   {% for c in res['items'] %}
-  <li><a class="list-item conv" href="{{ c.url }}?around={{ c.last_message_id }}#m-{{ c.last_message_id }}">
-    <span class="avatar signal">{{ c.title|initials }}</span>
-    <span class="grow"><span class="title">{{ c.title }}</span>
-      <span class="sub">{{ c.last_from }}: {{ (c.last_body or 'sent something')|truncate(160) }}</span></span>
-    <span class="meta">waiting since<br>{{ c.waiting_since|dt }}</span>
-  </a></li>
+  {% set last = {'from_me': False, 'by': c.last_from, 'body': c.last_body, 'retracted': False, 'sensitive': c.last_body is none, 'attachments': 0, 'kind': 'text'} %}
+  {{ conv_row(dict(c, last=last, last_message_at=c.waiting_since), href=c.url ~ '?around=' ~ c.last_message_id ~ '#m-' ~ c.last_message_id) }}
   {% endfor %}
 </ul>
 {% else %}

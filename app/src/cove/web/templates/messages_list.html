@@ -1,66 +1,67 @@
 {% extends "messages_base.html" %}
 {% from "_coverage.html" import coverage %}
+{% from "_msg.html" import conv_row, platform with context %}
 {% block title %}Messages{% endblock %}
 {% block body %}
-<div class="page-head">
+{% set filtered = q or person or platform or since or unresolved %}
+<div class="page-head inbox-head">
   <div>
     <div class="eyebrow">Messages</div>
     <h1>Conversations</h1>
-    <p class="lede">{{ stats.messages }} messages in {{ stats.conversations }} conversations.{% if stats.to_confirm %} <a href="/messages/senders">{{ stats.to_confirm }} sender{{ 's' if stats.to_confirm != 1 }} to confirm</a>.{% endif %}</p>
+    <p class="inbox-stats"><span><b>{{ '{:,}'.format(stats.messages) }}</b> messages</span><span><b>{{ '{:,}'.format(stats.conversations) }}</b> conversations</span>{% if stats.to_confirm %}<a href="/messages/senders"><b>{{ stats.to_confirm }}</b> to confirm</a>{% endif %}{% if stats.unresolved %}<a href="/messages/senders?state=none"><b>{{ stats.unresolved }}</b> unknown</a>{% endif %}</p>
   </div>
 </div>
 
 <form class="search" method="get" action="/messages" role="search">
-  {{ icon('search') }}<input name="q" value="{{ q }}" placeholder="Search messages and people…" aria-label="Search messages">
+  {{ icon('search') }}<input name="q" value="{{ q }}" placeholder="Search messages and people…" aria-label="Search messages and people">
+  {% if platform %}<input type="hidden" name="platform" value="{{ platform }}">{% endif %}
 </form>
-<form method="get" action="/messages" class="row filters" style="margin:var(--s3) 0 var(--s5)">
-  <input type="hidden" name="q" value="{{ q }}">
-  <div><label for="f-person">Person</label><input id="f-person" name="person" value="{{ person }}" placeholder="name, number or email"></div>
-  <div class="shrink"><label for="f-platform">Where</label><select id="f-platform" name="platform"><option value="">anywhere</option>{% for p in platforms %}<option value="{{ p }}" {% if p == platform %}selected{% endif %}>{{ PLATFORMS[p] }}</option>{% endfor %}</select></div>
-  <div class="shrink"><label for="f-since">Active since</label><input id="f-since" type="date" name="since" value="{{ since }}"></div>
-  <label class="toggle-chip shrink"><input type="checkbox" name="unresolved" value="true" {% if unresolved %}checked{% endif %}>Unknown senders</label>
-  <label class="toggle-chip shrink"><input type="checkbox" name="archived" value="true" {% if archived %}checked{% endif %}>Archived too</label>
-  <div class="shrink"><button class="secondary" type="submit">Filter</button></div>
-</form>
+
+<div class="inbox-bar">
+  <nav class="seg" aria-label="Where">
+    <a href="?q={{ q|urlencode }}{% if unresolved %}&unresolved=true{% endif %}" {% if not platform %}aria-current="true"{% endif %}>All</a>
+    {% for p in platforms %}<a href="?platform={{ p }}&q={{ q|urlencode }}{% if unresolved %}&unresolved=true{% endif %}" {% if p == platform %}aria-current="true"{% endif %}>{{ PLATFORMS[p] }}</a>{% endfor %}
+  </nav>
+  <details class="more-filters" {% if person or since or unresolved or archived %}open{% endif %}>
+    <summary>Filters</summary>
+    <form method="get" action="/messages" class="row filters">
+      <input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="platform" value="{{ platform }}">
+      <div><label for="f-person">Person</label><input id="f-person" name="person" value="{{ person }}" placeholder="name, number or email"></div>
+      <div class="shrink"><label for="f-since">Active since</label><input id="f-since" type="date" name="since" value="{{ since }}"></div>
+      <label class="toggle-chip shrink"><input type="checkbox" name="unresolved" value="true" {% if unresolved %}checked{% endif %}>Unknown senders</label>
+      <label class="toggle-chip shrink"><input type="checkbox" name="archived" value="true" {% if archived %}checked{% endif %}>Archived too</label>
+      <div class="shrink"><button class="secondary" type="submit">Apply</button></div>
+    </form>
+  </details>
+</div>
 {% if error %}<div class="notice error" role="alert">{{ error }}</div>{% endif %}
 {{ coverage(convs.coverage) }}
 
 {% if hits and hits['items'] %}
-<section class="card">
-  <h2>{{ icon('search') }} Messages matching “{{ q }}”</h2>
-  <ul class="list hits">
+<section class="hits-panel" aria-labelledby="hits-h">
+  <h2 id="hits-h">{{ icon('search') }} Said in messages <span class="count">{{ hits['items']|length }}</span></h2>
+  <ol class="hit-list">
   {% for m in hits['items'] %}
-    <li><a class="list-item" href="/messages/c/{{ m.conversation_id }}?around={{ m.id }}#m-{{ m.id }}">
-      <span class="grow"><strong class="small">{{ m.conversation.title }}</strong>
-        <span class="mono xs muted"> · {{ 'you' if m.is_from_me else m.sender.label }} · {{ m.sent_at|dt }}</span>
-        <span class="excerpt">{% if m.is_sensitive %}<span class="chip">one-time code</span>{% else %}{{ (m.body or '')|truncate(180) }}{% endif %}</span></span></a></li>
+    <li><a class="hit" href="/messages/c/{{ m.conversation_id }}?around={{ m.id }}&q={{ q|urlencode }}#m-{{ m.id }}">
+      <span class="hit-head"><span class="hit-conv">{{ m.conversation.title }}</span>{{ platform(m.conversation.platform) }}<time datetime="{{ m.sent_at }}">{{ m.sent_at|reltime }}</time></span>
+      <span class="hit-body"><span class="by">{{ 'You' if m.is_from_me else m.sender.label }}:</span> {% if m.is_sensitive %}<span class="tag-otp">one-time code</span>{% else %}{{ (m.body or '')|truncate(220)|highlight(q) }}{% endif %}</span>
+    </a></li>
   {% endfor %}
-  </ul>
+  </ol>
 </section>
 {% endif %}
 
 {% if convs['items'] %}
-<ul class="list convs">
-  {% for c in convs['items'] %}
-  <li><a class="list-item conv" href="{{ c.url }}">
-    <span class="avatar {{ 'signal' if c.kind == 'group' }}">{{ c.title|initials }}</span>
-    <span class="grow">
-      <span class="title">{{ c.title }}</span>
-      <span class="sub">{{ PLATFORMS.get(c.platform, c.platform) }}{% if c.kind == 'group' %} · {{ c.participants|map(attribute='label')|join(', ')|truncate(90) }}{% endif %}</span>
-    </span>
-    <span class="meta">{{ c.message_count }} message{{ 's' if c.message_count != 1 }}<br>{{ c.last_message_at|dt }}</span>
-    {% if c.unresolved %}<span class="chip unresolved" title="Senders not linked to anyone in People">{{ c.unresolved }} unknown</span>{% endif %}
-    {% if not c.agent_visible %}<span class="chip" title="Agents can't see this conversation">hidden from agents</span>{% endif %}
-    {% if c.archived %}<span class="chip">archived</span>{% endif %}
-  </a></li>
-  {% endfor %}
+{% if hits and hits['items'] %}<h2 class="list-h">Conversations</h2>{% endif %}
+<ul class="inbox" aria-label="Conversations">
+  {% for c in convs['items'] %}{{ conv_row(c) }}{% endfor %}
 </ul>
-{% if convs.next_cursor %}<p><a class="btn secondary" href="?q={{ q|urlencode }}&person={{ person|urlencode }}&platform={{ platform }}&since={{ since }}{% if unresolved %}&unresolved=true{% endif %}{% if archived %}&archived=true{% endif %}&cursor={{ convs.next_cursor }}">Older conversations</a></p>{% endif %}
-{% else %}
+{% if convs.next_cursor %}<div class="load-more"><a class="btn secondary" href="?q={{ q|urlencode }}&person={{ person|urlencode }}&platform={{ platform }}&since={{ since }}{% if unresolved %}&unresolved=true{% endif %}{% if archived %}&archived=true{% endif %}&cursor={{ convs.next_cursor }}">Older conversations</a></div>{% endif %}
+{% elif not (hits and hits['items']) %}
 <div class="empty">
   {{ MARK|safe }}
-  <div class="display">{% if q or person or platform or since or unresolved %}Nothing matches that{% else %}No messages yet{% endif %}</div>
-  <p class="small">{% if q or person or platform or since or unresolved %}Try fewer filters.{% else %}Connect the iMessage collector on your Mac, or upload a WhatsApp export, under <a href="/messages/settings">Settings</a>.{% endif %}</p>
+  <div class="display">{% if filtered %}Nothing matches that{% else %}No messages yet{% endif %}</div>
+  <p class="small">{% if filtered %}Try fewer filters, or <a href="/messages">see everything</a>.{% else %}Connect the iMessage collector on your Mac, or upload a WhatsApp export, under <a href="/messages/settings">Settings</a>.{% endif %}</p>
 </div>
 {% endif %}
 {% endblock %}

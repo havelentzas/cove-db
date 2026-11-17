@@ -1,0 +1,20 @@
+{#- Contact picker results: People's search.query, as you. Each hit links this sender to that contact. -#}
+{% from "_icons.html" import icon %}
+<div id="picker-results" class="picker-results" aria-live="polite">
+{% if res is not none and not res.ok %}
+  <p class="small muted">People can't be searched right now ({{ res.reason|replace('_', ' ') }}).</p>
+{% elif hits %}
+  <ul class="picker-list">
+  {% for h in hits %}
+    <li><form method="post" action="/messages/senders/{{ handle_id }}">{{ csrf_field() }}
+      <input type="hidden" name="action" value="link"><input type="hidden" name="contact" value="{{ h.ref }}"><input type="hidden" name="back" value="{{ back }}">
+      <button class="pick" type="submit"><span class="avatar msg-av known sm" aria-hidden="true">{{ h.title|initials }}</span><span class="pick-main"><span class="pick-name">{{ h.title }}</span>{% if h.excerpt %}<span class="pick-sub">{{ h.excerpt }}</span>{% endif %}</span><span class="pick-act">{{ icon('link') }}Link</span></button>
+    </form></li>
+  {% endfor %}
+  </ul>
+{% elif q %}
+  <p class="small muted">Nobody in People matches “{{ q }}”.{% if can_create %} Add them as someone new instead.{% endif %}</p>
+{% else %}
+  <p class="small muted">Start typing a name, a company or a circle.</p>
+{% endif %}
+</div>
