@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cove.invalid/contracts/activity.summary.v1.json",
+  "title": "activity.summary v1",
+  "description": "How each person keeps in touch through this provider over the last `days`: counts, how often, which channels, the threads with them and whether one is waiting on a reply. Keyed by person ref; people with nothing to report are left out. No message text.",
+  "$defs": {
+    "ref": {
+      "type": "string",
+      "pattern": "^cove:[a-z][a-z0-9_]*/[a-z_]+/[A-Za-z0-9._:-]+$"
+    }
+  },
+  "input": {
+    "type": "object",
+    "required": [
+      "refs"
+    ],
+    "properties": {
+      "refs": {
+        "type": "array",
+        "maxItems": 100,
+        "items": {
+          "type": "string"
+        }
+      },
+      "days": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 3650
+      }
+    }
+  },
+  "output": {
+    "type": "object",
+    "additionalProperties": {
+      "type": "object",
+      "required": [
+        "messages",
+        "sent",
+        "received",
+        "per_week",
+        "channels",
+        "threads",
+        "last_at",
+        "awaiting_since"
+      ],
+      "properties": {
+        "messages": {
+          "type": "integer"
+        },
+        "sent": {
+          "type": "integer"
+        },
+        "received": {
+          "type": "integer"
+        },
+        "per_week": {
+          "type": "number"
+        },
+        "days": {
+          "type": "integer"
+        },
+        "all_time": {
+          "type": "integer"
+        },
+        "trend": {
+          "type": "string",
+          "enum": [
+            "new",
+            "quiet",
+            "up",
+            "down",
+            "steady"
+          ]
+        },
+        "last_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "awaiting_since": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "channels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "channel",
+              "messages"
+            ],
+            "properties": {
+              "channel": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "messages": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "threads": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "ref",
+              "title",
+              "url"
+            ],
+            "properties": {
+              "ref": {
+                "$ref": "#/$defs/ref"
+              },
+              "title": {
+                "type": "string"
+              },
+              "url": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string"
+              },
+              "channel": {
+                "type": "string"
+              },
+              "last_at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "awaiting": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

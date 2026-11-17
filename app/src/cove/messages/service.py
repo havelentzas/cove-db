@@ -6,6 +6,9 @@ The web UI, /api/v1 and MCP all call these functions, so the rules hold everywhe
   codes while the OTP filter is on (the default). The signed-in user sees everything, marked.
 - Sender names come from People through the fabric at read time, under the caller's own permissions; without
   them senders show as their raw handles and `coverage.missing` names People. No contact name is stored here.
+- People is the address book, never a dependency: creating a contact from a sender, or adding a number to a
+  contact's card, are People's own capabilities (identity.create, identity.add_identifier) asked through the
+  fabric as the caller. Nothing in Messages writes People's data.
 - Bodies are never logged.
 """
 
@@ -25,6 +28,7 @@ from cove.messages.normalize import PLATFORMS, handle_value, is_name_handle
 
 KEY = "messages"
 MAX_WINDOW = 100
+WAITING_DAYS = 30      # how recent the last message from someone else must be to count as "your turn"
 
 
 # ================================================================ helpers
@@ -74,20 +78,26 @@ def _handle_label(h: dict, names: dict[str, str]) -> str:
     return v[5:] if is_name_handle(v) else v
 
 
-def _names(refs: Iterable[str | None]) -> tuple[dict[str, str], list]:
-    """Contact names for refs, from their owner through the fabric, as the caller. ({ref: label}, results)."""
+def _describe(refs: Iterable[str | None]) -> tuple[dict[str, dict], list]:
+    """Descriptions of refs, from their owner through the fabric, as the caller. ({ref: description}, results)."""
     by_owner: dict[str, set[str]] = {}
     for r in refs:
         p = fabric.parse_ref(r) if r else None
         if p:
             by_owner.setdefault(p[0], set()).add(r)
-    names, results = {}, []
+    out, results = {}, []
     for owner, rs in by_owner.items():
         res = fabric.ask("identity.describe", provider=owner, refs=sorted(rs))
         results.append(res)
         if res.ok:
-            names.update({d["ref"]: d["label"] for d in res.value or []})
-    return names, results
+            out.update({d["ref"]: d for d in res.value or []})
+    return out, results
+
+
+def _names(refs: Iterable[str | None]) -> tuple[dict[str, str], list]:
+    """Contact names for refs, from their owner through the fabric, as the caller. ({ref: label}, results)."""
+    descs, results = _describe(refs)
+    return {r: d["label"] for r, d in descs.items()}, results
 
 
 def _coverage(results: list) -> dict:
@@ -142,10 +152,18 @@ def _participants(c, conv_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[dict]]:
     return out
 
 
+def _contact_url(ref: str | None) -> str | None:
+    p = fabric.parse_ref(ref) if ref else None
+    return f"/contacts/{p[2]}" if p and p[0] == "people" and p[1] == "contact" else None
+
+
 def _person(h: dict, names: dict) -> dict:
+    """A sender as the caller may see it. `known` = named by People (for this caller, right now)."""
+    known = bool(h["contact_ref"] and names.get(h["contact_ref"]))
     return {"handle_id": str(h["id"]), "handle_ref": fabric.ref(KEY, "handle", h["id"]), "label": _handle_label(h, names),
             "value": h["value"], "platform": h["platform"], "contact_ref": h["contact_ref"],
-            "resolution": h["resolution"], "is_me": h["is_me"]}
+            "resolution": h["resolution"], "is_me": h["is_me"], "known": known,
+            "contact_url": _contact_url(h["contact_ref"]) if known else None}
 
 
 def _conv_out(r: dict, parts: list[dict], names: dict) -> dict:
@@ -158,6 +176,18 @@ def _conv_out(r: dict, parts: list[dict], names: dict) -> dict:
             "participants": [_person(p, names) for p in others],
             "unresolved": sum(1 for p in others if not p["contact_ref"]),
             "url": f"/messages/c/{r['id']}"}
+
+
+def _last_out(r: dict, senders: dict, names: dict) -> dict | None:
+    """The latest message of a conversation row (from the LATERAL join in list_conversations), for previews."""
+    if not r.get("last_id"):
+        return None
+    s = senders.get(r["last_sender"])
+    return {"id": str(r["last_id"]), "sent_at": _iso(r["last_sent_at"]), "from_me": r["last_from_me"],
+            "by": "you" if r["last_from_me"] else (_handle_label(s, names) if s else "someone"),
+            "kind": r["last_kind"], "sensitive": r["last_sensitive"], "retracted": r["last_retracted"],
+            "attachments": r["last_attachments"], "edited": r["last_edited"] is not None,
+            "body": None if r["last_retracted"] else (r["last_body"] or "")[:240] or None}
 
 
 # ================================================================ conversations
@@ -194,14 +224,38 @@ def list_conversations(person: str | None = None, q: str | None = None, platform
         if after:
             where.append("(coalesce(c.last_message_at, 'epoch'::timestamptz), c.id) < (%s::timestamptz, %s::uuid)")
             params += after
-        rows = c.execute(f"""SELECT c.* FROM messages.conversations c WHERE {' AND '.join(where)}
+        rows = c.execute(f"""SELECT c.*, l.id AS last_id, l.body AS last_body, l.is_from_me AS last_from_me,
+                                    l.sender_handle_id AS last_sender, l.kind AS last_kind, l.sent_at AS last_sent_at,
+                                    l.is_sensitive AS last_sensitive, l.retracted AS last_retracted,
+                                    l.edited_at AS last_edited, l.n_att AS last_attachments
+                               FROM messages.conversations c
+                               LEFT JOIN LATERAL (
+                                    SELECT m.id, m.body, m.is_from_me, m.sender_handle_id, m.kind, m.sent_at,
+                                           m.is_sensitive, m.retracted, m.edited_at,
+                                           (SELECT count(*) FROM messages.attachments a WHERE a.message_id = m.id) AS n_att
+                                      FROM messages.messages m
+                                     WHERE m.conversation_id = c.id AND m.kind <> 'system' AND {_visibility()}
+                                     ORDER BY m.sent_at DESC, m.id DESC LIMIT 1) l ON true
+                              WHERE {' AND '.join(where)}
                              ORDER BY coalesce(c.last_message_at, 'epoch'::timestamptz) DESC, c.id DESC LIMIT %s""",
                          [*params, limit + 1]).fetchall()
         more = len(rows) > limit
         rows = rows[:limit]
         parts = _participants(c, [r["id"] for r in rows])
-    names, res = _names(p["contact_ref"] for ps in parts.values() for p in ps)
-    items = [_conv_out(r, parts.get(r["id"], []), names) for r in rows]
+        senders = _handles(c, [r["last_sender"] for r in rows])
+    names, res = _names([*(p["contact_ref"] for ps in parts.values() for p in ps),
+                         *(h["contact_ref"] for h in senders.values())])
+    items = []
+    recent = datetime.now(timezone.utc) - timedelta(days=WAITING_DAYS)
+    for r in rows:
+        conv = _conv_out(r, parts.get(r["id"], []), names)
+        last = _last_out(r, senders, names)
+        conv["last"] = last
+        # "your turn": someone else wrote last, recently (an old unanswered thread is just a quiet one)
+        conv["waiting_since"] = (last["sent_at"] if last and not last["from_me"] and not last["retracted"]
+                                 and last["kind"] in ("text", "attachment", "sticker") and not r["archived"]
+                                 and r["last_sent_at"] >= recent and not r["last_sensitive"] else None)
+        items.append(conv)
     last = rows[-1] if rows else None
     return {"items": items, "coverage": _coverage([*results, *res]),
             "next_cursor": encode_cursor(_iso(last["last_message_at"]) or "1970-01-01T00:00:00+00:00", str(last["id"]))
@@ -246,12 +300,14 @@ def _messages_out(c, rows: list[dict]) -> tuple[list[dict], list]:
             rh = handles.get(uuid.UUID(v["handle_id"])) if v.get("handle_id") else None
             reactions.append({"type": v.get("type"), "emoji": v.get("emoji"), "from_me": v.get("from_me", False),
                               "by": "you" if v.get("from_me") else (_handle_label(rh, names) if rh else "someone")})
+        sender = None
+        if not r["is_from_me"]:
+            sender = {**_person(h, names), "label": _handle_label(h, names)} if h else {"label": "unknown", "known": False}
         out.append({
             "id": str(r["id"]), "ref": fabric.ref(KEY, "message", r["id"]),
             "conversation_id": str(r["conversation_id"]), "sent_at": _iso(r["sent_at"]),
             "is_from_me": r["is_from_me"],
-            "sender": None if r["is_from_me"] else ({"label": _handle_label(h, names), "handle_id": str(h["id"]),
-                                                      "contact_ref": h["contact_ref"]} if h else {"label": "unknown"}),
+            "sender": sender,
             "body": r["body"], "kind": r["kind"], "edited_at": _iso(r["edited_at"]), "retracted": r["retracted"],
             "reactions": reactions, "attachments": r["attachments"], "is_sensitive": r["is_sensitive"],
             "reply_to_id": str(r["reply_to_id"]) if r["reply_to_id"] else None, "seq": r["seq"],
@@ -260,8 +316,10 @@ def _messages_out(c, rows: list[dict]) -> tuple[list[dict], list]:
 
 
 def get_conversation(conversation: Any = None, person: str | None = None, around: Any = None,
-                     before: int = 50, after: int = 0) -> dict:
-    """A window of a thread: the latest `before` messages, or `before`/`after` around a message or a date."""
+                     before: int = 50, after: int = 0, older_than: Any = None, newer_than: Any = None) -> dict:
+    """A window of a thread: the latest `before` messages, or `before`/`after` around a message or a date.
+    Paging: `older_than` (a message id/ref) gives the `before` messages strictly before it, `newer_than` the
+    `after` messages strictly after it."""
     before = max(0, min(int(before), MAX_WINDOW))
     after = max(0, min(int(after), MAX_WINDOW))
     results = []
@@ -280,6 +338,29 @@ def get_conversation(conversation: Any = None, person: str | None = None, around
             conversation = row["id"]
         conv = _load_conversation(c, conversation)
         pivot = None
+        edge = older_than or newer_than
+        if edge:
+            hit = c.execute("SELECT sent_at, id FROM messages.messages WHERE id = %s AND conversation_id = %s",
+                            (_id(edge, "message"), conv["id"])).fetchone()
+            if not hit:
+                raise NotFound(f"no message {edge!r} in this conversation")
+            key = [conv["id"], hit["sent_at"], hit["id"]]
+            if older_than:
+                older = _message_rows(c, "m.conversation_id = %s AND (m.sent_at, m.id) < (%s, %s)", key,
+                                      "m.sent_at DESC, m.id DESC", before + 1)
+                newer, after = [], 0
+            else:
+                newer = _message_rows(c, "m.conversation_id = %s AND (m.sent_at, m.id) > (%s, %s)", key,
+                                      "m.sent_at, m.id", after + 1)
+                older, before = [], 0
+            has_before = len(older) > before or bool(newer_than)
+            has_after = len(newer) > after or bool(older_than)
+            rows = list(reversed(older[:before])) + newer[:after]
+            msgs, res = _messages_out(c, rows)
+            parts = _participants(c, [conv["id"]])
+            names, res2 = _names(p["contact_ref"] for p in parts.get(conv["id"], []))
+            return {"conversation": _conv_out(conv, parts.get(conv["id"], []), names), "messages": msgs,
+                    "has_before": has_before, "has_after": has_after, "coverage": _coverage([*results, *res, *res2])}
         if around:
             try:
                 mid = _id(around, "message")
@@ -469,6 +550,76 @@ def last_contact(refs: list[str]) -> dict:
                                "channel": r["channel"]} for r in rows if r["last_in"] or r["last_out"]}
 
 
+def contact_summary(refs: list[str], days: int = 90) -> dict:
+    """{person ref: how you keep in touch by message}: counts and pace over `days`, channels, the threads with
+    them (direct first) and whether one is waiting on your reply. People's contact page shows it (fabric:
+    activity.summary). No message text."""
+    days = max(1, min(int(days or 90), 3650))
+    refs = [r for r in (refs or [])[:100] if fabric.parse_ref(r)]
+    out: dict[str, dict] = {}
+    if not refs:
+        return out
+    vis = _visibility()
+    with db.conn() as c:
+        for ref in refs:
+            hids = [r["id"] for r in c.execute("SELECT id FROM messages.handles WHERE contact_ref = %s", (ref,)).fetchall()]
+            if not hids:
+                continue
+            p = {"hids": hids, "days": days}
+            mine = f"""FROM messages.messages m JOIN messages.conversations c ON c.id = m.conversation_id
+                      WHERE c.id IN (SELECT conversation_id FROM messages.conversation_handles WHERE handle_id = ANY(%(hids)s))
+                        AND m.kind <> 'system' AND {vis}
+                        AND (m.sender_handle_id = ANY(%(hids)s) OR (m.is_from_me AND c.kind = 'direct'))"""
+            t = c.execute(f"""SELECT count(*) FILTER (WHERE m.sent_at >= now() - make_interval(days => %(days)s)) AS n,
+                                     count(*) FILTER (WHERE m.is_from_me AND m.sent_at >= now() - make_interval(days => %(days)s)) AS sent,
+                                     count(*) FILTER (WHERE m.sent_at >= now() - make_interval(days => %(days)s * 2)
+                                                        AND m.sent_at < now() - make_interval(days => %(days)s)) AS prev,
+                                     count(*) AS all_time, max(m.sent_at) AS last_at {mine}""", p).fetchone()
+            if not t["all_time"]:
+                continue
+            chans = c.execute(f"SELECT c.platform, count(*) AS n {mine} GROUP BY 1 ORDER BY 2 DESC", p).fetchall()
+            threads = c.execute(f"""SELECT c.*, l.is_from_me AS last_from_me, l.sent_at AS last_at, l.sender_handle_id AS last_sender
+                                      FROM messages.conversations c
+                                      LEFT JOIN LATERAL (SELECT m.is_from_me, m.sent_at, m.sender_handle_id FROM messages.messages m
+                                                          WHERE m.conversation_id = c.id AND m.kind <> 'system' AND NOT m.retracted
+                                                            AND {vis} ORDER BY m.sent_at DESC LIMIT 1) l ON true
+                                     WHERE c.id IN (SELECT conversation_id FROM messages.conversation_handles
+                                                     WHERE handle_id = ANY(%(hids)s))
+                                       AND NOT c.archived AND {_visibility('c', None)}
+                                     ORDER BY (c.kind = 'direct') DESC, c.last_message_at DESC NULLS LAST LIMIT 6""",
+                                  p).fetchall()
+            n, prev = t["n"], t["prev"]
+            trend = ("new" if prev == 0 and n else "quiet" if n == 0 else
+                     "up" if n > prev * 1.25 else "down" if n < prev * 0.75 else "steady")
+            recent = datetime.now(timezone.utc) - timedelta(days=60)
+            waits = [th["last_at"] for th in threads if th["last_at"] and not th["last_from_me"]
+                     and th["last_sender"] in hids and th["last_at"] >= recent]
+            out[ref] = {"messages": n, "sent": t["sent"], "received": n - t["sent"], "days": days,
+                        "per_week": round(n / (days / 7), 1), "all_time": t["all_time"], "trend": trend,
+                        "last_at": _iso(t["last_at"]), "awaiting_since": _iso(min(waits)) if waits else None,
+                        "channels": [{"channel": ch["platform"], "messages": ch["n"]} for ch in chans],
+                        "threads": [{"ref": fabric.ref(KEY, "conversation", th["id"]), "id": str(th["id"]),
+                                     "kind": th["kind"], "channel": th["platform"], "title": th["title"] or "",
+                                     "url": f"/messages/c/{th['id']}", "last_at": _iso(th["last_message_at"]),
+                                     "awaiting": bool(th["last_at"] and not th["last_from_me"]
+                                                      and th["last_sender"] in hids and th["last_at"] >= recent)}
+                                    for th in threads]}
+        # untitled group threads get a title from their participants, like everywhere else
+        untitled = [uuid.UUID(th["id"]) for s in out.values() for th in s["threads"] if not th["title"]]
+        parts = _participants(c, untitled) if untitled else {}
+    if parts:
+        names, _ = _names(p["contact_ref"] for ps in parts.values() for p in ps)
+        for s in out.values():
+            for th in s["threads"]:
+                if not th["title"]:
+                    others = [p for p in parts.get(uuid.UUID(th["id"]), []) if not p["is_me"]]
+                    th["title"] = ", ".join(_handle_label(p, names) for p in others[:4]) or "(no one)"
+    for s in out.values():
+        for th in s["threads"]:
+            th.pop("id", None)
+    return out
+
+
 # ================================================================ handles, sources, stats
 def _load_handle(c, handle: Any) -> dict:
     text = str(handle or "").strip()
@@ -478,9 +629,37 @@ def _load_handle(c, handle: Any) -> dict:
     except NotFound:
         row = c.execute("SELECT * FROM messages.handles WHERE value = %s ORDER BY platform LIMIT 1",
                         (handle_value("other", text),)).fetchone()
-    if not row:
-        raise NotFound(f"no handle {handle!r}")
+    if not row or (_agent() and not c.execute(
+            "SELECT 1 FROM messages.conversation_handles ch JOIN messages.conversations c ON c.id = ch.conversation_id "
+            "WHERE ch.handle_id = %s AND c.agent_visible LIMIT 1", (row["id"],)).fetchone()):
+        raise NotFound(f"no handle {handle!r}")    # agents only reach senders of conversations they may see
     return row
+
+
+def get_handle(handle: Any, recent: int = 6) -> dict:
+    """One sender: who they are (if People says), what they've sent lately, their conversations and the
+    People matches waiting for you to confirm. For the "Who's this?" page and agents deciding on a link."""
+    with db.conn() as c:
+        h = _load_handle(c, handle)
+        stats = c.execute("SELECT count(*) AS n, min(sent_at) AS first_at, max(sent_at) AS last_at "
+                          "FROM messages.messages WHERE sender_handle_id = %s", (h["id"],)).fetchone()
+        rows = _message_rows(c, "m.sender_handle_id = %s AND NOT m.retracted", [h["id"]], "m.sent_at DESC, m.id DESC",
+                             max(0, min(int(recent), 20)))
+        msgs, res = _messages_out(c, list(reversed(rows)))
+        convs = c.execute(f"""SELECT c.* FROM messages.conversations c
+                               WHERE c.id IN (SELECT conversation_id FROM messages.conversation_handles WHERE handle_id = %s)
+                                 AND {_visibility('c', None)} ORDER BY c.last_message_at DESC NULLS LAST LIMIT 20""",
+                              (h["id"],)).fetchall()
+        parts = _participants(c, [r["id"] for r in convs])
+    names, res2 = _names([h["contact_ref"], *(s["ref"] for s in h["suggestions"] or []),
+                          *(p["contact_ref"] for ps in parts.values() for p in ps)])
+    return {**_person(h, names), "display_name": h["display_name"], "messages": stats["n"],
+            "first_at": _iso(stats["first_at"]), "last_at": _iso(stats["last_at"]),
+            "kind": "email" if "@" in h["value"] else "name" if is_name_handle(h["value"]) else
+                    "phone" if h["value"].startswith("+") else "other",
+            "suggestions": [{**s, "label": names[s["ref"]]} for s in h["suggestions"] or [] if names.get(s["ref"])],
+            "recent": msgs, "conversations": [_conv_out(r, parts.get(r["id"], []), names) for r in convs],
+            "coverage": _coverage([*res, *res2])}
 
 
 def list_handles(state: str | None = None, q: str | None = None, limit: int = 200) -> dict:
@@ -546,6 +725,105 @@ def changes(since: int = 0, limit: int = 500) -> dict:
         msgs, res = _messages_out(c, rows)
     return {"items": msgs, "last_seq": rows[-1]["seq"] if rows else int(since), "more": more,
             "coverage": _coverage(res)}
+
+
+def _addressable(value: str) -> bool:
+    """A full phone number or an email: something that belongs on a contact card (not a short code or a name)."""
+    return value.startswith("+") or ("@" in value and not is_name_handle(value))
+
+
+def contact_suggestions(limit: int = 200) -> dict:
+    """Senders linked to someone in People who write from a number or email that isn't on that person's card yet,
+    e.g. a second phone. Each is a one-click "add to their card" for you to confirm; nothing is added by itself.
+    Needs People to describe the contacts (as the caller); without it the list is empty and coverage says why."""
+    vis = "" if not _agent() else ("AND EXISTS (SELECT 1 FROM messages.conversation_handles ch JOIN messages.conversations c "
+                                   "ON c.id = ch.conversation_id WHERE ch.handle_id = h.id AND c.agent_visible)")
+    with db.conn() as c:
+        rows = c.execute(f"""SELECT h.*, (SELECT count(*) FROM messages.messages m WHERE m.sender_handle_id = h.id) AS messages,
+                                    (SELECT max(m.sent_at) FROM messages.messages m WHERE m.sender_handle_id = h.id) AS last_at
+                               FROM messages.handles h
+                              WHERE h.contact_ref IS NOT NULL AND NOT h.is_me AND NOT (h.contact_ref = ANY(h.enrich_dismissed))
+                                AND (h.value LIKE '+%%' OR (h.value LIKE '%%@%%' AND h.value NOT LIKE 'name:%%')) {vis}
+                              ORDER BY last_at DESC NULLS LAST LIMIT %s""", (max(1, min(int(limit), 1000)),)).fetchall()
+    descs, res = _describe(r["contact_ref"] for r in rows)
+    items, seen = [], set()
+    for r in rows:
+        d = descs.get(r["contact_ref"])
+        if d is None or d.get("identifiers") is None or r["value"] in d["identifiers"]:
+            continue                      # not described (People away) or already on the card
+        if (r["contact_ref"], r["value"]) in seen:
+            continue                      # the same number over iMessage and SMS is one suggestion
+        seen.add((r["contact_ref"], r["value"]))
+        items.append({**_person(r, {r["contact_ref"]: d["label"]}), "contact_label": d["label"],
+                      "contact_url": d.get("url"), "kind": "email" if "@" in r["value"] else "phone",
+                      "messages": r["messages"], "last_at": _iso(r["last_at"])})
+    return {"items": items, "coverage": _coverage(res)}
+
+
+def _unavailable(res, what: str) -> Exception:
+    if res.reason == "no_permission":
+        return _policy.Forbidden(f"{what} needs the 'people:write' permission")
+    return Invalid(f"can't {what} right now: People is {res.reason.replace('_', ' ')}")
+
+
+def create_contact_for_handle(handle: Any, actor: str, name: str | None = None) -> dict:
+    """Add a sender to People as a new contact (their name, and their number or email), then link them.
+    The contact is created by People itself (identity.create, which needs people:write) as the caller."""
+    with db.conn() as c:
+        h = _load_handle(c, handle)
+    if h["is_me"]:
+        raise Invalid("that's you")
+    if h["contact_ref"]:
+        raise Invalid("this sender is already linked to someone; unlink them first")
+    name = (name or "").strip() or h["display_name"] or (h["value"][5:] if is_name_handle(h["value"]) else None)
+    idents = [h["value"]] if _addressable(h["value"]) else []
+    if not (name or idents):
+        raise Invalid("give the new contact a name")
+    res = fabric.ask("identity.create", provider="people", name=name, identifiers=idents,
+                     note=f"Added from Messages ({h['platform']})", timeout=10)
+    if not res.ok:
+        raise _unavailable(res, "add someone to People")
+    ref = res.value["ref"]
+    with db.conn() as c:
+        c.execute("UPDATE messages.handles SET contact_ref = %s, resolution = 'manual', suggestions = '[]', "
+                  "resolved_at = now(), dismissed = array_remove(dismissed, %s) WHERE id = %s", (ref, ref, h["id"]))
+        _audit(c, actor, "messages.handle", h["id"], "create_contact", {"contact_ref": ref})
+        same = [r["id"] for r in c.execute("SELECT id FROM messages.handles WHERE value = %s AND id <> %s AND NOT is_me "
+                                            "AND contact_ref IS NULL", (h["value"], h["id"])).fetchall()]
+    if same and idents:
+        _resolve(same)                    # the same number on another platform now matches the new card
+    return {"handle_id": str(h["id"]), "contact_ref": ref, "label": res.value["label"], "url": res.value.get("url"),
+            "resolution": "manual"}
+
+
+def add_handle_to_contact(handle: Any, actor: str) -> dict:
+    """Add a linked sender's number or email to their People card (identity.add_identifier, people:write)."""
+    with db.conn() as c:
+        h = _load_handle(c, handle)
+    if not h["contact_ref"]:
+        raise Invalid("link this sender to someone first")
+    if not _addressable(h["value"]):
+        raise Invalid("only phone numbers and emails can go on a card")
+    owner = fabric.parse_ref(h["contact_ref"])[0]
+    res = fabric.ask("identity.add_identifier", provider=owner, ref=h["contact_ref"], identifier=h["value"], timeout=10)
+    if not res.ok:
+        raise _unavailable(res, "add this to their card")
+    with db.conn() as c:
+        _audit(c, actor, "messages.handle", h["id"], "add_to_contact",
+               {"contact_ref": h["contact_ref"], "added": res.value["added"]})
+    return {"handle_id": str(h["id"]), **res.value}
+
+
+def dismiss_contact_suggestion(handle: Any, actor: str) -> dict:
+    """Don't suggest adding this sender's number or email to the contact it's linked to again."""
+    with db.conn() as c:
+        h = _load_handle(c, handle)
+        if not h["contact_ref"]:
+            raise Invalid("this sender isn't linked to anyone")
+        c.execute("UPDATE messages.handles SET enrich_dismissed = array_append(array_remove(enrich_dismissed, %s), %s) "
+                  "WHERE id = %s", (h["contact_ref"], h["contact_ref"], h["id"]))
+        _audit(c, actor, "messages.handle", h["id"], "dismiss_add_to_contact", {"contact_ref": h["contact_ref"]})
+    return {"handle_id": str(h["id"]), "dismissed": h["contact_ref"]}
 
 
 # ================================================================ curation (messages:write)
@@ -725,9 +1003,11 @@ from cove.auth import policy as _policy  # noqa: E402
 
 _policy.guard(__name__, {
     "messages:read": ["list_conversations", "get_conversation", "search_messages", "message_activity",
-                      "awaiting_reply", "last_contact", "list_handles", "list_sources", "stats", "changes", "settings"],
+                      "awaiting_reply", "last_contact", "list_handles", "list_sources", "stats", "changes", "settings",
+                      "contact_summary", "get_handle", "contact_suggestions"],
     "messages:write": ["link_handle", "unlink_handle", "dismiss_suggestion", "set_my_handle",
                        "set_conversation_agent_visible", "archive_conversation", "resolve_handles",
-                       "update_settings"],
+                       "update_settings", "create_contact_for_handle", "add_handle_to_contact",
+                       "dismiss_contact_suggestion"],
     None: ["on_events"],   # the worker, as the workspace owner
 })
