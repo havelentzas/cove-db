@@ -84,14 +84,14 @@ def test_contact_page_shows_the_messages_panel_only_when_messages_answers(world)
     b = Browser()
     url = f"/contacts/{world['ada']['id']}"
     page = b.get(url).text
-    assert 'class="card integration"' in page and "You wrote" in page
+    assert 'msg-panel' in page and "You wrote" in page
     services.set_enabled("messages", False, "t")
     page = b.get(url)
-    assert page.status_code == 200 and 'class="card integration"' not in page.text
+    assert page.status_code == 200 and 'msg-panel' not in page.text
     services.set_enabled("messages", True, "t")
     v = Browser("viewer", role="viewer")                 # viewers don't get messages:read: no panel, no leak
     page = v.get(url)
-    assert page.status_code == 200 and 'class="card integration"' not in page.text
+    assert page.status_code == 200 and 'msg-panel' not in page.text
 
 
 def test_contact_page_survives_a_broken_messages(world):
@@ -103,7 +103,7 @@ def test_contact_page_survives_a_broken_messages(world):
     m.provides["activity.last_contact"] = fabric.Capability("activity.last_contact", boom, "messages:read")
     try:
         r = Browser().get(f"/contacts/{world['ada']['id']}")
-        assert r.status_code == 200 and 'class="card integration"' not in r.text
+        assert r.status_code == 200 and 'msg-panel' not in r.text
     finally:
         m.provides.clear()
         m.provides.update(saved)
