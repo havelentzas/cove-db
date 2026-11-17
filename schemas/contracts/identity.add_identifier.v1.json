@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cove.invalid/contracts/identity.add_identifier.v1.json",
+  "title": "identity.add_identifier v1",
+  "description": "Add a phone number or email to an existing person record, if it isn't there yet. A write: the provider checks its own write scope (People: people:write). added=false means it was already on the record.",
+  "$defs": {
+    "ref": {
+      "type": "string",
+      "pattern": "^cove:[a-z][a-z0-9_]*/[a-z_]+/[A-Za-z0-9._:-]+$"
+    }
+  },
+  "input": {
+    "type": "object",
+    "required": [
+      "ref",
+      "identifier"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "ref": {
+        "$ref": "#/$defs/ref"
+      },
+      "identifier": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 320
+      },
+      "label": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 40,
+        "description": "How the address is labelled on the record, e.g. 'messages'"
+      }
+    }
+  },
+  "output": {
+    "type": "object",
+    "required": [
+      "ref",
+      "identifier",
+      "added"
+    ],
+    "properties": {
+      "ref": {
+        "$ref": "#/$defs/ref"
+      },
+      "identifier": {
+        "type": "string"
+      },
+      "added": {
+        "type": "boolean"
+      },
+      "url": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    }
+  }
+}

@@ -1,37 +1,68 @@
 {% extends "messages_base.html" %}
 {% from "_coverage.html" import coverage %}
+{% from "_msg.html" import avatar, platform with context %}
 {% block title %}Senders{% endblock %}
 {% block body %}
 <div class="page-head"><div>
   <div class="eyebrow">Messages</div>
   <h1>Senders</h1>
-  <p class="lede">Who's behind each number, email and WhatsApp name. Phone numbers and emails that match one person link by themselves; names are only suggestions until you confirm them.</p>
+  <p class="lede">Who's behind each number, email and WhatsApp name. Numbers and emails that match one person in People link by themselves; names wait for you to confirm.</p>
 </div>
-{% if can_write %}<form method="post" action="/messages/senders/rematch" class="shrink">{{ csrf_field() }}<button class="secondary" type="submit">{{ icon('link') }}Match again</button></form>{% endif %}
+{% if can_write and people_on %}<form method="post" action="/messages/senders/rematch" class="shrink">{{ csrf_field() }}<button class="secondary" type="submit">{{ icon('link') }}Match again</button></form>{% endif %}
 </div>
 <nav class="tabs" aria-label="Which senders">
-  {% for key, label in [('suggested', 'To confirm · ' ~ counts.to_confirm), ('none', 'Unknown · ' ~ counts.unresolved), ('linked', 'Linked'), ('me', 'You'), ('', 'Everyone')] %}
-  <a href="?state={{ key }}" {% if state == key %}aria-current="page"{% endif %}>{{ label }}</a>
+  {% set tabs = [('suggested', 'To confirm', counts.to_confirm), ('none', 'Unknown', counts.unresolved)] %}
+  {% if can_enrich %}{% set tabs = tabs + [('enrich', 'Add to cards', None)] %}{% endif %}
+  {% for key, label, n in tabs + [('linked', 'Linked', None), ('me', 'You', None), ('', 'Everyone', None)] %}
+  <a href="?state={{ key }}" {% if state == key %}aria-current="page"{% endif %}>{{ label }}{% if n %} <span class="tab-n">{{ n }}</span>{% endif %}</a>
   {% endfor %}
 </nav>
+{% if state != 'enrich' %}
 <form method="get" class="row" style="margin:var(--s3) 0 var(--s4)"><input type="hidden" name="state" value="{{ state }}">
   <div><label for="sq">Find</label><input id="sq" name="q" value="{{ q }}" placeholder="number, email or name"></div>
   <div class="shrink"><button class="secondary" type="submit">Find</button></div></form>
+{% endif %}
 {{ coverage(res.coverage) }}
-{% if not contacts and can_write %}<div class="notice">People isn't available to you here, so senders can't be linked to contacts right now. Everything else works.</div>{% endif %}
-{% if contacts %}<datalist id="people-list">{% for c in contacts %}<option value="{{ c.display_name }}"></option>{% endfor %}</datalist>{% endif %}
-{% if res['items'] %}
-<div class="table-wrap"><table class="senders">
-  <thead><tr><th>Sender</th><th>Messages</th><th>Person</th></tr></thead>
-  <tbody>
+{% if can_write and not people_on %}<div class="notice">People isn't available to you here, so senders show as their numbers and can't be linked or added right now. Everything else works.</div>{% endif %}
+
+{% if state == 'enrich' %}
+  <p class="small muted" style="max-width:62ch">These people write from a number or email that isn't on their card yet. Add the ones you want; nothing is added unless you say so.</p>
+  {% if res['items'] %}
+  <form method="post" action="/messages/senders/enrich" class="enrich-form">{{ csrf_field() }}
+    <div class="bulk-bar">
+      <button type="button" class="ghost" data-check="all" data-target=".enrich-form input[name=handle]">Select all</button>
+      <button type="button" class="ghost" data-check="none" data-target=".enrich-form input[name=handle]">None</button>
+      <span class="spacer"></span>
+      <button class="ghost" name="action" value="dismiss" type="submit">Not now</button>
+      <button name="action" value="add" type="submit">{{ icon('check') }}Add selected to cards</button>
+    </div>
+    <ul class="sender-list">
+    {% for s in res['items'] %}
+      <li class="sender-row">
+        <input type="checkbox" name="handle" value="{{ s.handle_id }}" id="e-{{ s.handle_id }}" aria-label="Add {{ s.value }} to {{ s.contact_label }}">
+        {{ avatar(s) }}
+        <label class="sender-main" for="e-{{ s.handle_id }}"><span class="sender-name">{{ s.contact_label }}</span>
+          <span class="sender-sub">also writes from <span class="mono">{{ s.value }}</span> {{ platform(s.platform) }} · {{ s.messages }} message{{ 's' if s.messages != 1 }}{% if s.last_at %} · {{ s.last_at|reltime }}{% endif %}</span></label>
+        <span class="sender-act"><button class="secondary" name="only" value="{{ s.handle_id }}" type="submit">{{ icon('plus') }}Add {{ s.kind }}</button></span>
+      </li>
+    {% endfor %}
+    </ul>
+  </form>
+  {% else %}
+  <div class="empty"><div class="display">Every card is up to date</div><p class="small">When someone you know writes from a new number or email, it shows up here.</p></div>
+  {% endif %}
+{% elif res['items'] %}
+<ul class="sender-list">
   {% for h in res['items'] %}
-  <tr>
-    <td><strong>{{ h.label }}</strong>{% if h.label != h.value %}<div class="mono xs muted">{{ h.value }}</div>{% endif %}<div class="mono xs muted">{{ h.platform }}{% if h.is_me %} · you{% endif %}</div></td>
-    <td class="small">{{ h.messages }}{% if h.last_at %}<div class="xs muted">{{ h.last_at|d }}</div>{% endif %}</td>
-    <td>
-      {% if h.contact_ref %}
-        <span class="chip accent">{{ h.label }}</span> <span class="xs muted">{{ 'you linked' if h.resolution == 'manual' else 'matched by ' ~ ('number or email') }}</span>
-        {% if can_write %}<form method="post" action="/messages/senders/{{ h.handle_id }}" class="inline">{{ csrf_field() }}<input type="hidden" name="state" value="{{ state }}"><button class="link xs" name="action" value="unlink">unlink</button></form>{% endif %}
+  <li class="sender-row">
+    {{ avatar(h) }}
+    <span class="sender-main">
+      {% if h.known %}<a class="sender-name" href="{{ h.contact_url }}">{{ h.label }}</a>{% else %}<a class="sender-name mono" href="/messages/senders/{{ h.handle_id }}?back={{ ('/messages/senders?state=' ~ state)|urlencode }}">{{ h.label }}</a>{% endif %}
+      <span class="sender-sub">{% if h.label != h.value %}<span class="mono">{{ h.value[5:] if h.value.startswith('name:') else h.value }}</span> {% endif %}{{ platform(h.platform) }}{% if h.is_me %}<span class="plat ghost">you</span>{% endif %} · {{ h.messages }} message{{ 's' if h.messages != 1 }}{% if h.last_at %} · {{ h.last_at|reltime }}{% endif %}{% if h.contact_ref %} · {{ 'you linked' if h.resolution == 'manual' else 'matched by number or email' }}{% endif %}</span>
+    </span>
+    <span class="sender-act">
+      {% if h.contact_ref and can_write %}
+        <form method="post" action="/messages/senders/{{ h.handle_id }}" class="inline">{{ csrf_field() }}<input type="hidden" name="state" value="{{ state }}"><button class="link xs" name="action" value="unlink">unlink</button></form>
       {% elif can_write and not h.is_me %}
         {% for s in h.suggestions %}
         <form method="post" action="/messages/senders/{{ h.handle_id }}" class="suggestion">{{ csrf_field() }}
@@ -41,23 +72,15 @@
           <button class="ghost" name="action" value="dismiss" type="submit">No</button>
         </form>
         {% endfor %}
-        {% if contacts %}
-        <form method="post" action="/messages/senders/{{ h.handle_id }}" class="row link-form">{{ csrf_field() }}
-          <input type="hidden" name="state" value="{{ state }}"><input type="hidden" name="action" value="link">
-          <div><label class="sr-only" for="c-{{ h.handle_id }}">Link to</label>
-            <input id="c-{{ h.handle_id }}" name="contact" list="people-list" placeholder="Link to… (type a name)" required></div>
-          <div class="shrink"><button class="secondary" type="submit">Link</button></div>
-        </form>
-        {% endif %}
+        {% if can_link or can_create %}<a class="btn secondary" href="/messages/senders/{{ h.handle_id }}?back={{ ('/messages/senders?state=' ~ state)|urlencode }}">{{ icon('user-plus') }}{{ 'Link or add' if can_create else 'Link' }}</a>{% endif %}
         <form method="post" action="/messages/senders/{{ h.handle_id }}" class="inline">{{ csrf_field() }}<input type="hidden" name="state" value="{{ state }}"><button class="link xs" name="action" value="me">this is me</button></form>
       {% elif h.is_me and can_write %}
         <form method="post" action="/messages/senders/{{ h.handle_id }}" class="inline">{{ csrf_field() }}<input type="hidden" name="state" value="{{ state }}"><button class="link xs" name="action" value="not-me">not me</button></form>
       {% endif %}
-    </td>
-  </tr>
+    </span>
+  </li>
   {% endfor %}
-  </tbody>
-</table></div>
+</ul>
 {% else %}
 <div class="empty"><div class="display">{% if state == 'suggested' %}Nothing to confirm{% else %}No senders here{% endif %}</div><p class="small">{% if state == 'suggested' %}New WhatsApp names and unmatched numbers show up here.{% endif %}</p></div>
 {% endif %}

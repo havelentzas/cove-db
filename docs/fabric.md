@@ -59,14 +59,25 @@ optional fields; anything incompatible is a new version (`…v2`) served alongsi
 | capability | input | output | providers |
 |---|---|---|---|
 | `identity.resolve` | `{identifiers: [str]}`: E.164 phone, lower-case email, platform handle or display name | `[{identifier, ref, label, confidence, method}]` | People (contacts); Messages (its own handles, so a phone number still finds threads without People) |
-| `identity.describe` | `{refs: [ref]}` | `[{ref, label, kind, url, summary, aliases?}]` (unknown refs are left out) | every service, for its own refs |
+| `identity.describe` | `{refs: [ref]}` | `[{ref, label, kind, url, summary, aliases?, identifiers?}]` (unknown refs are left out; `identifiers` = the record's E.164 numbers and lower-case emails) | every service, for its own refs |
 | `timeline.items` | `{subject_ref?, since?, until?, limit, cursor?}` | `{items: [{ref, service, kind, occurred_at, title, excerpt, participants: [ref], url}], next_cursor}` | People (interactions), Notes (notes edited, and notes mentioning the person), Messages (conversation activity, one item per conversation per day) |
 | `search.query` | `{q, limit}` | `[{ref, service, title, excerpt, score, occurred_at}]` | every service |
 | `activity.last_contact` | `{refs: [person ref]}` | `{ref: {last_inbound, last_outbound, channel}}` | Messages; People (logged conversations) |
 | `activity.awaiting_reply` | `{refs?: [person ref], days, limit}` | `[{ref, title, subject_refs, last_inbound_at, url}]` | Messages |
+| `activity.summary` | `{refs: [person ref], days}` | `{ref: {messages, sent, received, per_week, trend, last_at, awaiting_since, channels, threads}}` (no message text) | Messages |
+| `identity.create` ✎ | `{name?, identifiers: [str], note?}` | `{ref, label, url, identifiers}` | People |
+| `identity.add_identifier` ✎ | `{ref, identifier, label?}` | `{ref, identifier, added, url}` (`added: false` if it was already there) | People |
 
-Each capability has a **scope**: the provider's read scope (`people:read`, `notes:read`, `messages:read`).
-The fabric checks it against the current principal before calling the provider.
+Each capability has a **scope**: the provider's read scope (`people:read`, `notes:read`, `messages:read`), or
+for the write capabilities (✎) its write scope (`people:write`). The fabric checks it against the current
+principal before calling the provider, so a caller without `people:write` gets `Unavailable(no_permission)`.
+
+**Write capabilities** let one service *propose* a change to another's records without touching its tables:
+the provider makes the change through its own service layer (validation, versions, audit under the caller's
+name, events), exactly as if the user had done it there. They are only ever called when the user (or an agent
+acting for them) asks, never automatically. A consumer decides whether to show the button with
+`fabric.can(capability, provider)` (installed, turned on, and the caller has the scope); the call itself can
+still come back `Unavailable`, and the consumer then says so instead of failing.
 
 ### Using a capability
 

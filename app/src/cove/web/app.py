@@ -95,6 +95,7 @@ def _short_d(v):
 pages.env.filters["dt"] = _short_dt
 pages.env.globals["now_iso"] = lambda: datetime.now(timezone.utc).isoformat()
 pages.env.filters["d"] = _short_d
+pages.env.filters.update(messages_web.FILTERS)   # thread layout, relative times, safe message text
 
 
 async def same_origin_posts(request: Request, call_next):

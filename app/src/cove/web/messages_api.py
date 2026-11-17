@@ -117,6 +117,19 @@ def handles(state: str | None = None, q: str | None = None, limit: int = Query(2
     return messages.list_handles(state, q, limit)
 
 
+@router.get("/handles/{handle}")
+def handle(handle: str, recent: int = Query(6, ge=0, le=20)) -> dict:
+    """One sender (a handle id/ref, or the number/email itself): who People says it is, recent messages, their
+    conversations and the People matches waiting to be confirmed."""
+    return messages.get_handle(handle, recent)
+
+
+@router.get("/contact-suggestions")
+def contact_suggestions(limit: int = Query(200, ge=1, le=1000)) -> dict:
+    """Senders linked to someone in People who write from a number or email that isn't on that person's card."""
+    return messages.contact_suggestions(limit)
+
+
 @router.get("/sources")
 def sources() -> dict:
     """Collectors and importers, with when each last sent something."""
@@ -141,6 +154,29 @@ def link_handle(handle: str, body: Link, request: Request) -> dict:
 @router.delete("/handles/{handle}/contact")
 def unlink_handle(handle: str, request: Request) -> dict:
     return messages.unlink_handle(handle, _actor(request))
+
+
+class NewContact(BaseModel):
+    name: str | None = None
+
+
+@router.post("/handles/{handle}/contact")
+def create_contact_for_handle(handle: str, body: NewContact, request: Request) -> dict:
+    """Add an unlinked sender to People as someone new (People's identity.create; needs people:write too),
+    then link them."""
+    return messages.create_contact_for_handle(handle, _actor(request), body.name)
+
+
+@router.post("/handles/{handle}/add-to-contact")
+def add_handle_to_contact(handle: str, request: Request) -> dict:
+    """Put a linked sender's number or email on their People card (identity.add_identifier; needs people:write)."""
+    return messages.add_handle_to_contact(handle, _actor(request))
+
+
+@router.delete("/contact-suggestions/{handle}")
+def dismiss_contact_suggestion(handle: str, request: Request) -> dict:
+    """Stop suggesting this sender's number or email for the contact it's linked to."""
+    return messages.dismiss_contact_suggestion(handle, _actor(request))
 
 
 @router.put("/conversations/{conversation_id}/agent-visible")

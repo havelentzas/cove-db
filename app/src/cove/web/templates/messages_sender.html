@@ -1,0 +1,96 @@
+{% extends "messages_base.html" %}
+{% from "_coverage.html" import coverage %}
+{% from "_msg.html" import avatar, platform with context %}
+{% block title %}{{ h.label }}{% endblock %}
+{% block page_class %}narrow{% endblock %}
+{% block body %}
+{% set raw = h.value[5:] if h.value.startswith('name:') else h.value %}
+<a class="back-link" href="{{ back if back != request.url.path else '/messages/senders?state=none' }}">{{ icon('arrow-left') }} Back</a>
+<header class="sender-head">
+  {{ avatar(h, 'lg') }}
+  <div>
+    <div class="eyebrow">{% if h.known %}Linked sender{% elif h.is_me %}You{% else %}Who's this?{% endif %}</div>
+    <h1 class="{{ 'mono-title' if not h.known }}">{{ h.label }}</h1>
+    <div class="thread-meta">
+      {{ platform(h.platform) }}
+      <span class="plat ghost">{{ {'phone': 'phone number', 'email': 'email', 'name': 'name only', 'other': 'handle'}[h.kind] }}</span>
+      {% if raw != h.label %}<span class="mono xs muted">{{ raw }}</span>{% endif %}
+      <span class="count-label">{{ h.messages }} message{{ 's' if h.messages != 1 }}{% if h.last_at %} · last {{ h.last_at|ago }}{% endif %}</span>
+    </div>
+  </div>
+</header>
+{{ coverage(h.coverage) }}
+
+{% if h.known %}
+<div class="notice">{{ icon('check') }} Linked to <a href="{{ h.contact_url }}">{{ h.label }}</a>{{ ' by you' if h.resolution == 'manual' else ' by their number or email' }}.
+  {% if can_write %}<form method="post" action="/messages/senders/{{ h.handle_id }}" class="inline">{{ csrf_field() }}<input type="hidden" name="back" value="{{ request.url.path }}"><button class="link" name="action" value="unlink">Unlink</button></form>{% endif %}</div>
+{% elif h.contact_ref %}
+<div class="notice">Linked to someone in People, but People can't tell you who right now.</div>
+{% elif h.is_me %}
+<div class="notice">This is one of your own addresses.</div>
+{% else %}
+  {% if h.suggestions and can_write %}
+  <section class="card suggest-card">
+    <h2>Is this…</h2>
+    {% for s in h.suggestions %}
+    <form method="post" action="/messages/senders/{{ h.handle_id }}" class="suggestion">{{ csrf_field() }}
+      <input type="hidden" name="contact" value="{{ s.ref }}"><input type="hidden" name="back" value="{{ back }}">
+      <span class="avatar msg-av known sm" aria-hidden="true">{{ s.label|initials }}</span><strong>{{ s.label }}?</strong>
+      <span class="mono xs muted">matched by {{ s.method }}</span>
+      <span class="spacer"></span>
+      <button class="secondary" name="action" value="link" type="submit">{{ icon('check') }}Yes</button>
+      <button class="ghost" name="action" value="dismiss" type="submit">No</button>
+    </form>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  {% if can_link or can_create %}
+  <div class="link-grid">
+    {% if can_link %}
+    <section class="card link-card" aria-labelledby="pick-h">
+      <h2 id="pick-h">{{ icon('link') }} Someone you know</h2>
+      <form method="get" action="/messages/senders/{{ h.handle_id }}" role="search" class="picker-form">
+        <input type="hidden" name="back" value="{{ back }}">
+        <label class="sr-only" for="pick-q">Find someone in People</label>
+        <div class="search small-search">{{ icon('search') }}<input id="pick-q" name="q" value="{{ q }}" placeholder="Search People…" autocomplete="off"
+          hx-get="/messages/people-search" hx-vals='{"handle": "{{ h.handle_id }}", "back": "{{ back }}"}' hx-trigger="input changed delay:200ms, search" hx-target="#picker-results" hx-swap="outerHTML"></div>
+        <noscript><button class="secondary" type="submit">Find</button></noscript>
+      </form>
+      {% set handle_id = h.handle_id %}{% include "_people_picker.html" %}
+    </section>
+    {% endif %}
+    {% if can_create %}
+    <section class="card link-card new-card" aria-labelledby="new-h">
+      <h2 id="new-h">{{ icon('user-plus') }} Someone new</h2>
+      <form method="post" action="/messages/senders/{{ h.handle_id }}">{{ csrf_field() }}
+        <input type="hidden" name="action" value="create"><input type="hidden" name="back" value="{{ back }}">
+        <label for="new-name" style="margin-top:0">Name</label>
+        <input id="new-name" name="name" value="{{ h.display_name or (raw if h.kind == 'name' else '') }}" placeholder="Their name" {{ 'required' if h.kind in ('name', 'other') }}>
+        {% if h.kind in ('phone', 'email') %}<p class="prefill"><span class="eyebrow">{{ h.kind }}</span> <span class="mono">{{ raw }}</span> goes on their card</p>{% endif %}
+        <button type="submit">{{ icon('user-plus') }}Add to People</button>
+      </form>
+    </section>
+    {% endif %}
+  </div>
+  {% else %}
+  <div class="notice">{% if not can_write %}You can read this sender, but linking needs the Messages write permission.{% else %}People isn't available to you here, so this sender can't be linked or added right now. Everything else in Messages works.{% endif %}</div>
+  {% endif %}
+  {% if can_write %}<form method="post" action="/messages/senders/{{ h.handle_id }}" class="inline me-form">{{ csrf_field() }}<input type="hidden" name="back" value="{{ request.url.path }}"><button class="link xs" name="action" value="me">This is me</button></form>{% endif %}
+{% endif %}
+
+{% if h.recent %}
+<section class="card" aria-labelledby="recent-h">
+  <h2 id="recent-h">{{ icon('chat') }} Lately from {{ h.label }}</h2>
+  <ol class="mini-thread">
+    {% for m in h.recent %}<li><span class="mini-bubble">{% if m.is_sensitive %}<span class="tag-otp">one-time code</span>{% else %}{{ (m.body or ('attachment' if m.attachments else '…'))|truncate(200) }}{% endif %}</span><time datetime="{{ m.sent_at }}">{{ m.sent_at|reltime }}</time></li>{% endfor %}
+  </ol>
+</section>
+{% endif %}
+{% if h.conversations %}
+<section class="card" aria-labelledby="convs-h">
+  <h2 id="convs-h">Conversations</h2>
+  <ul class="plain-links">{% for c in h.conversations %}<li><a href="{{ c.url }}">{{ c.title }}</a> {{ platform(c.platform) }}{% if c.kind == 'group' %}<span class="plat grp">Group</span>{% endif %} <span class="mono xs muted">{{ c.last_message_at|reltime }}</span></li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% endblock %}

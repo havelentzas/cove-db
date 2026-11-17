@@ -1,9 +1,11 @@
 """Messages on the fabric (docs/fabric.md, docs/messages.md).
 
 Provides identity.resolve (its own handles), identity.describe, timeline.items (conversation activity, one item
-per conversation per day, never per message), search.query, activity.last_contact and activity.awaiting_reply.
-Consumes identity.resolve and identity.describe from People, optionally. Its worker consumer re-matches senders
-when handles appear or People's contacts change.
+per conversation per day, never per message), search.query, activity.last_contact, activity.awaiting_reply and
+activity.summary (how someone keeps in touch by message, for People's contact page).
+Consumes from People, optionally: identity.resolve and identity.describe (sender names), search.query (the
+contact picker), identity.create and identity.add_identifier (adding a sender to People, only when you ask).
+Its worker consumer re-matches senders when handles appear or People's contacts change.
 
 The agent rules of cove.messages.service apply here too: hidden conversations and one-time codes never leave
 through the fabric to an agent.
@@ -165,9 +167,18 @@ def last_contact(refs: list[str]) -> dict[str, Any]:
     return svc.last_contact(refs)
 
 
+def summary(refs: list[str], days: int = 90) -> dict[str, Any]:
+    out = svc.contact_summary(refs, days)
+    for s in out.values():
+        for ch in s["channels"]:
+            ch["label"] = PLATFORM_NAMES.get(ch["channel"], ch["channel"])
+    return out
+
+
 from cove.auth import policy as _policy  # noqa: E402
 
-_policy.guard(__name__, {"messages:read": ["resolve", "describe", "timeline", "search", "awaiting", "last_contact"]})
+_policy.guard(__name__, {"messages:read": ["resolve", "describe", "timeline", "search", "awaiting", "last_contact",
+                                           "summary"]})
 
 
 def _cap(name, fn, description):
@@ -183,8 +194,10 @@ MANIFEST = fabric.register(fabric.Manifest(
         "search.query": _cap("search.query", search, "Message text"),
         "activity.last_contact": _cap("activity.last_contact", last_contact, "Last message to and from each person"),
         "activity.awaiting_reply": _cap("activity.awaiting_reply", awaiting, "Threads waiting on your reply"),
+        "activity.summary": _cap("activity.summary", summary,
+                                 "How often you message each person, on which channels, and the threads with them"),
     },
-    consumes=("identity.resolve", "identity.describe"),
+    consumes=("identity.resolve", "identity.describe", "search.query", "identity.create", "identity.add_identifier"),
     publishes=("messages.handle.created",),
     consumers=(fabric.Consumer("messages.resolve-handles",
                                ("messages.handle.created", "people.contact.created", "people.contact.updated",

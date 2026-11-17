@@ -1,22 +1,29 @@
 {#- The Messages panel on a contact page. Rendered only when Messages answered through the fabric
-    (cove.web.panels); otherwise it isn't there at all. -#}
+    (cove.web.panels); otherwise it isn't there at all. Same visual language as Messages itself. -#}
+{% from "_msg.html" import platform %}
 {% set P = messages_panel %}
-<section class="card integration" aria-labelledby="msg-panel-h">
+{% set S = P.summary %}
+<section class="card integration msg-panel" data-service="messages" aria-labelledby="msg-panel-h">
   <h2 id="msg-panel-h"><span class="svc-dot" data-svc="messages" aria-hidden="true"><span class="dot"></span></span> Messages</h2>
-  {% if P.last %}
-  <dl class="fields compact">
-    <dt>You wrote</dt><dd>{{ P.last.last_outbound|dt or '—' }}</dd>
-    <dt>They wrote</dt><dd>{{ P.last.last_inbound|dt or '—' }}</dd>
-    {% if P.last.channel %}<dt>On</dt><dd>{{ PLATFORMS.get(P.last.channel, P.last.channel) }}</dd>{% endif %}
+  {% if S and S.awaiting_since %}
+  {% set w = (S.threads|selectattr('awaiting')|first) %}
+  <a class="waiting" href="{{ w.url if w else '/messages/waiting' }}">{{ icon('chat') }} Waiting on your reply since {{ S.awaiting_since|ago }}</a>
+  {% endif %}
+  {% if P.last or S %}
+  <dl class="msg-stats">
+    <div><dt>Last message</dt><dd>{{ (S.last_at if S else (P.last.last_inbound or P.last.last_outbound))|ago }}</dd></div>
+    {% if S %}<div><dt>How often</dt><dd>{% if S.per_week >= 1 %}{{ S.per_week|round(1) }}<small>/wk</small>{% elif S.messages %}{{ S.messages }}<small> in {{ P.days }}d</small>{% else %}quiet{% endif %}</dd></div>{% endif %}
+    {% if P.last %}<div><dt>You wrote</dt><dd>{{ P.last.last_outbound|ago }}</dd></div>
+    <div><dt>They wrote</dt><dd>{{ P.last.last_inbound|ago }}</dd></div>{% endif %}
   </dl>
   {% endif %}
-  {% for w in P.waiting %}
-  <a class="waiting" href="{{ w.url }}">{{ icon('chat') }} Waiting on your reply since {{ w.last_inbound_at|dt }}</a>
-  {% endfor %}
-  {% if P.recent %}
-  <ul class="list compact-list">
-    {% for i in P.recent %}
-    <li><a href="{{ i.url }}"><span class="when mono xs">{{ i.occurred_at|d }}</span> <span class="small">{{ i.title }}</span></a></li>
+  {% if S and S.channels %}
+  <p class="msg-channels"><span class="eyebrow">On</span>{% for ch in S.channels %}{{ platform(ch.channel) }}{% endfor %}</p>
+  {% endif %}
+  {% if P.threads %}
+  <ul class="panel-threads">
+    {% for th in P.threads %}
+    <li><a href="{{ th.url }}"><span class="pt-title">{{ th.title }}</span>{{ platform(th.channel) }}{% if th.kind == 'group' %}<span class="plat grp">Group</span>{% endif %}<span class="pt-when">{{ th.last_at|reltime }}</span>{% if th.awaiting %}<span class="your-turn">Your turn</span>{% endif %}</a></li>
     {% endfor %}
   </ul>
   {% elif not P.last %}

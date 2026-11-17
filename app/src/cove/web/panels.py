@@ -12,18 +12,18 @@ from __future__ import annotations
 from cove import fabric
 
 TIMEOUT = 1.5   # seconds per call: the panel is a nicety
+DAYS = 90       # the window for "how often"
 
 
 def messages_for_contact(contact_id: str) -> dict | None:
-    """Last messaged, threads awaiting a reply and recent conversation days for one contact; None = no panel."""
+    """Last messaged (each way), how often and where you write, whether someone's waiting on you, and the threads
+    with them; None = no panel. `activity.last_contact` decides whether there's a panel at all;
+    `activity.summary` fills it in, and if only that part fails the panel says so (`partial`)."""
     ref = fabric.ref("people", "contact", contact_id)
     last = fabric.ask("activity.last_contact", provider="messages", refs=[ref], timeout=TIMEOUT)
     if not last.ok:
         return None
-    recent = fabric.ask("timeline.items", provider="messages", subject_ref=ref, limit=6, timeout=TIMEOUT)
-    waiting = fabric.ask("activity.awaiting_reply", provider="messages", refs=[ref], days=30, limit=3,
-                         timeout=TIMEOUT)
-    return {"ref": ref, "last": (last.value or {}).get(ref),
-            "recent": recent.value["items"] if recent.ok else [],
-            "waiting": waiting.value if waiting.ok else [],
-            "partial": not (recent.ok and waiting.ok)}
+    summary = fabric.ask("activity.summary", provider="messages", refs=[ref], days=DAYS, timeout=TIMEOUT)
+    s = (summary.value or {}).get(ref) if summary.ok else None
+    return {"ref": ref, "last": (last.value or {}).get(ref), "summary": s, "days": DAYS,
+            "threads": s["threads"] if s else [], "partial": not summary.ok}
