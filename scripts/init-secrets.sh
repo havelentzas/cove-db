@@ -20,3 +20,4 @@ put pocketid_db_url "postgres://pocketid:$(cat secrets/pocketid_db_password.txt)
 [ -e secrets/offsite_env.txt ] || put offsite_env ""
 # publish token for the self-hosted ntfy (docs/desk.md); empty until ntfy auth is set up
 [ -e secrets/ntfy_token.txt ] || put ntfy_token ""
+[ -e secrets/push_ts_authkey.txt ] || put push_ts_authkey ""   # Tailscale auth key for the public sidecar (docs/public.md)

@@ -71,8 +71,14 @@ def consume(nonce: str, op: str) -> bool:
     return row is not None
 
 
+def prune(days: int = 2) -> int:
+    """Forget used nonces older than `days` (tokens live at most 24 h, so they can't come back). Returns rows removed."""
+    with db.conn() as c:
+        return c.execute("DELETE FROM desk.action_tokens_used WHERE used_at < now() - make_interval(days => %s)", (days,)).rowcount
+
+
 def key() -> str | None:
     return secrets.get("desk_action_key", required=False)
 
 
-_policy.guard(__name__, {_policy.PURE: ["sign", "verify", "key"], "desk:act": ["consume"]})
+_policy.guard(__name__, {_policy.PURE: ["sign", "verify", "key"], "desk:act": ["consume", "prune"]})

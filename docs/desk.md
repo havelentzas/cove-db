@@ -49,13 +49,14 @@ minute it checks each workspace; only while a rule's window is open does it buil
 - In Desk set Phone push to "CoveDB sends them" so Desk sends no phone pushes of its own.
 - `docker compose run --rm notifier python -m cove.desk.notifier --test` sends one labeled test notification.
 
-## Self-hosted ntfy (tailnet only)
+## Self-hosted ntfy
 `ntfy` container (pinned image, `deny-all`, signup off). The notifier publishes over the internal `ntfynet` network
 (`http://ntfy:8080`, write-only user `desk-notifier`, token in the `ntfy_token` secret). The phone subscribes with a
-read-only user `phone` through `tailscale serve --https=2443 http://127.0.0.1:2586` (tailnet only, never Funnel).
+read-only user `phone` through the public sidecar's `:8443` (Funnel, `docs/public.md`), or on the tailnet through
+`tailscale serve --https=2443 http://127.0.0.1:2586`. The web app and web login are off; only the API is served.
 `upstream-base-url: https://ntfy.sh` is set because iOS needs it: ntfy.sh then only gets a poll ping (a hash of the topic
-and a message id); titles, bodies and links stay on this machine. Set `COVE_NTFY_PUBLIC_URL` (the tailnet URL, port 2443)
-in `.env`. The topic name and the phone login are in `.env` / `secrets/ntfy_phone_login.txt` (both git-ignored).
+and a message id); titles, bodies and links stay on this machine. Set `COVE_NTFY_PUBLIC_URL` (the URL the phone uses)
+in `.env`; changing it means re-adding the server on the phone. The topic name and the phone login are in `.env` / `secrets/ntfy_phone_login.txt` (both git-ignored).
 iOS: install ntfy from the App Store, Settings > Add user (server URL, user `phone`), then subscribe to the topic on that
 server. Test with `docker compose run --rm notifier python -m cove.desk.notifier --test`.
 
@@ -69,10 +70,11 @@ server. Test with `docker compose run --rm notifier python -m cove.desk.notifier
 
 ## Notification buttons (Done, Tiny step, Snooze)
 
-The morning digest carries up to three ntfy buttons: Done and Tiny step for the first routine due, and Snooze 2 h. Deadline alerts carry Snooze 4 h. Buttons only appear when `COVE_DESK_URL` is set (its origin is used for the links) and `secrets/desk_action_key.txt` exists.
+The morning digest carries up to three ntfy buttons: Done and Tiny step for the first routine due, and Snooze 2 h. Deadline alerts carry Snooze 4 h. Buttons only appear when `COVE_ACT_URL` or `COVE_DESK_URL` is set (the origin of `COVE_ACT_URL`, else of `COVE_DESK_URL`, is used for the links) and `secrets/desk_action_key.txt` exists.
 
 - Each button is a one-off link `POST /act/<token>`. The token names the workspace, the action and its argument, is signed (HMAC-SHA256, secret `desk_action_key`), expires with the notification window (at most 24 h), and is recorded in `desk.action_tokens_used` before it runs, so it works once. It holds no note text.
-- The POST needs no session: the token is the credential. It runs with only `desk:act` and `notes:read`. POSTs to `/act/` are limited to 20 per minute per IP.
+- The POST needs no session: the token is the credential. It runs with only `desk:act` and `notes:read`. POSTs to `/act/` are limited to 20 per minute per IP and 60 per minute in total. Used nonces older than 2 days are pruned daily.
 - Opening the link in a browser (GET) needs a normal sign-in and shows a confirm page; nothing happens until you press the button.
 - Done and Tiny step queue the routine tick in the action log (Tiny step is recorded with `"mode":"tiny"`; Desk counts it as done). Snooze holds all notifications for the workspace until the time passed (`desk.notifier_state`, name `snooze`).
-- The phone must be on the tailnet for the buttons to work. To rotate the key, replace the file and rebuild; old links stop working.
+- The buttons and the Today page work without Tailscale through the public surface (`docs/public.md`), or on the tailnet.
+- `--test` adds one real "Test: snooze 15 min" button so the whole path can be tried. To rotate the key, replace the file and rebuild; old links stop working.

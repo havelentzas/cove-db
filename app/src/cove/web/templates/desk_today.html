@@ -67,7 +67,7 @@ a.back { display: inline-flex; align-items: center; min-height: 44px; text-decor
 <body>
 <main>
   <header>
-    <a class="back" href="/">&larr; cove</a>
+    {% if not request.state.public_surface %}<a class="back" href="/">&larr; cove</a>{% endif %}
     <h1>Today</h1>
     <p>{{ d.today }} · the day starts at {{ d.day_start }}</p>
   </header>

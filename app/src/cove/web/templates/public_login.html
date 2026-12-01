@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
+<title>{{ title }} · Desk</title>
+<style>
+:root { --bg: #f7f7f5; --panel: #ffffff; --ink: #1c1c1e; --muted: #6b6b70; --line: #e4e4df; --accent: #e8531f; --radius-l: 14px; --radius-m: 10px; }
+@media (prefers-color-scheme: dark) { :root { --bg: #111113; --panel: #1a1a1d; --ink: #efefec; --muted: #9a9aa0; --line: #2b2b30; --accent: #ff7a4d; } }
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 20px; background: var(--bg); color: var(--ink);
+       font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+.card { width: 100%; max-width: 420px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-l); padding: 22px; }
+h1 { margin: 0 0 6px; font-size: 1.15rem; }
+p { margin: 0 0 16px; color: var(--muted); }
+p.fine { margin: 14px 0 0; font-size: .85rem; }
+button { display: inline-block; font: inherit; padding: 9px 16px; border-radius: 999px; border: 1px solid var(--accent); background: var(--panel);
+         color: var(--accent); cursor: pointer; min-height: 44px; }
+</style>
+</head>
+<body>
+<main class="card">
+  <h1>{{ title }}</h1>
+  <p>{{ text }}</p>
+  {% if action %}
+  <form method="post" action="{{ action }}">{{ csrf_field() }}{% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}<button type="submit">{{ button }}</button></form>
+  {% endif %}
+  {% if fine %}<p class="fine">{{ fine }}</p>{% endif %}
+</main>
+</body>
+</html>

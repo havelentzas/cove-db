@@ -1,0 +1,14 @@
+{
+  "TCP": {
+    "443": { "HTTPS": true },
+    "8443": { "HTTPS": true }
+  },
+  "Web": {
+    "${TS_CERT_DOMAIN}:443": { "Handlers": { "/": { "Proxy": "http://172.31.77.20:8080" } } },
+    "${TS_CERT_DOMAIN}:8443": { "Handlers": { "/": { "Proxy": "http://172.31.77.30:8080" } } }
+  },
+  "AllowFunnel": {
+    "${TS_CERT_DOMAIN}:443": true,
+    "${TS_CERT_DOMAIN}:8443": true
+  }
+}

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import time
-from collections import defaultdict, deque
+from collections import OrderedDict, deque
 
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse
@@ -43,25 +43,37 @@ def body_limit(path: str) -> int:
 
 
 class RateLimiter:
-    """Sliding-window limits per client, in memory (single web process)."""
+    """Sliding-window limits per client, in memory (single web process).
 
-    def __init__(self):
-        self.hits: dict[tuple[str, str], deque[float]] = defaultdict(deque)
+    Memory is bounded by evicting the least recently seen clients (never by forgetting everyone at once, which
+    would let a flood of fresh keys reset the limits of the clients being limited)."""
+
+    MAX_KEYS = 50_000
+
+    def __init__(self, max_keys: int | None = None):
+        self.hits: OrderedDict[tuple[str, str], deque[float]] = OrderedDict()
+        self.max_keys = max_keys or self.MAX_KEYS
 
     def allow(self, key: str, bucket: str, limit: int, window: float = 60.0) -> tuple[bool, int]:
         now = time.monotonic()
-        q = self.hits[(key, bucket)]
+        k = (key, bucket)
+        q = self.hits.get(k)
+        if q is None:
+            q = self.hits[k] = deque()
+        else:
+            self.hits.move_to_end(k)
         while q and q[0] <= now - window:
             q.popleft()
         if len(q) >= limit:
             return False, int(window - (now - q[0])) + 1
         q.append(now)
-        if len(self.hits) > 50_000:   # bound memory under abuse
-            self.hits.clear()
+        while len(self.hits) > self.max_keys:   # bound memory under abuse: drop the stalest clients
+            self.hits.popitem(last=False)
         return True, 0
 
 
 LIMITS = {"api": 3000, "write": 240, "read": 1200, "auth": 30, "act": 20}   # per client per minute
+GLOBAL_LIMITS = {"act": 60}      # per minute for everyone together: the phone buttons are one person's
 limiter = RateLimiter()
 
 
@@ -80,7 +92,7 @@ async def middleware(request: Request, call_next):
         return PlainTextResponse("request too large", status_code=413)
     # 2) rate limits
     if not path.startswith(PUBLIC_ASSETS) and path != "/healthz":
-        if path == "/login" or path.startswith("/auth/"):
+        if path == "/login" or path.startswith(("/auth/", "/login/")):
             bucket = "auth"           # sign-in attempts: tight, per IP
         elif path.startswith("/act/") and request.method == "POST":
             bucket = "act"            # token-authorized phone buttons: tight, per IP
@@ -89,6 +101,8 @@ async def middleware(request: Request, call_next):
         else:
             bucket = "read" if request.method in ("GET", "HEAD") else "write"
         ok, retry = limiter.allow(client_key(request), bucket, LIMITS[bucket])
+        if ok and bucket in GLOBAL_LIMITS:
+            ok, retry = limiter.allow("*", bucket, GLOBAL_LIMITS[bucket])
         if not ok:
             return PlainTextResponse("too many requests, slow down", status_code=429, headers={"Retry-After": str(retry)})
     # 3) security headers

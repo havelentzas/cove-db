@@ -47,6 +47,9 @@ public: never commit hostnames, emails, tokens or personal data. See `SECURITY.m
 | postgres | `pgvector/pgvector:pg17`, volume `cove_pgdata`. Databases: `cove_control`, `pocketid`, one `cove_ws_<id>` per workspace, `cove_test` | internal network only |
 | migrate  | `python -m cove.control.migrate`: `db/control` → `cove_control`, then `db/migrations` → every workspace database (one failing is marked `needs_attention`, the rest go on), then exits. Also where privileged workspace commands run | — |
 | dbinit   | `db/roles.sh`: login roles (passwords from secrets) and databases, idempotent; runs before every migrate | — |
+| desk-public | `cove.web.public_app`: allow-listed Desk surface (Today, tick forms, `/act/<token>`, phone sign-in links); everything else 404 (`docs/public.md`) | no host port; only via push-ts |
+| push-ts  | Tailscale sidecar node with Funnel: :443 → desk-public, :8443 → ntfy. The only public entry point | public (Funnel); hostname: see `CLAUDE.local.md` |
+| ntfy / notifier | self-hosted ntfy (deny-all, API only) and the Desk notifier (`docs/desk.md`) | ntfy 127.0.0.1:2586, tailnet :2443, public via push-ts :8443 |
 | pocket-id | Pocket ID (passkey OIDC provider), state in its own `pocketid` database | 127.0.0.1:1411, tailnet :9443 |
 | web      | FastAPI + Jinja2 + HTMX (`cove.web.app`): home page `/` (all services + endpoints), People at `/people`, Notes at `/notes`, Messages at `/messages`, JSON API under `/api/v1/` (OpenAPI at `/api/v1/openapi.json`), catalog JSON at `/api/services` | 127.0.0.1:8080, and on the tailnet via `tailscale serve` (hostname: see `CLAUDE.local.md`) |
 | worker   | `python -m cove.fabric.worker`: runs each service's event consumers (e.g. re-matching message senders when a contact changes) for every workspace, every 10 s | — |

@@ -96,7 +96,10 @@ services:
       COVE_AUTH_URL: ${COVE_AUTH_URL:-http://localhost:1411}           # where your browser reaches Pocket ID (= OIDC issuer)
       COVE_AUTH_INTERNAL_URL: http://pocket-id:1411                    # server-to-server (token, keys)
       COVE_OIDC_CLIENT_ID: cove
-    command: ["uvicorn", "cove.web.app:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers", "--forwarded-allow-ips", "*"]
+      # Only the reverse proxy may set X-Forwarded-For (it decides the rate-limit key). Set to the Docker gateway
+      # that `tailscale serve` connects through, in docker-compose.override.yml / .env (docs/public.md).
+      FORWARDED_ALLOW_IPS: ${COVE_WEB_TRUSTED_PROXIES:-127.0.0.1}
+    command: ["uvicorn", "cove.web.app:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers"]
     volumes:
       - notes_blobs:/data/blobs
       - ./ETHOS.md:/srv/ETHOS.md:ro     # edits to ETHOS.md show on /ethos without a rebuild
@@ -139,6 +142,7 @@ services:
       COVE_NTFY_URL: ${COVE_NTFY_URL:-}
       COVE_NTFY_TOPIC: ${COVE_NTFY_TOPIC:-}
       COVE_DESK_URL: ${COVE_DESK_URL:-}
+      COVE_ACT_URL: ${COVE_ACT_URL:-}            # origin for the notification buttons (/act/<token>), e.g. the public host
     secrets: [app_password, ntfy_token, desk_action_key]
     networks: [db, ntfynet]
     volumes: []
@@ -164,12 +168,72 @@ services:
       NTFY_CACHE_DURATION: 24h
       NTFY_UPSTREAM_BASE_URL: https://ntfy.sh
       NTFY_ENABLE_SIGNUP: "false"
-      NTFY_ENABLE_LOGIN: "true"
+      NTFY_ENABLE_LOGIN: "false"                 # no web sign-in page; apps still authenticate with basic auth
       NTFY_ENABLE_RESERVATIONS: "false"
+      NTFY_WEB_ROOT: disable                     # no web app; API only
+      NTFY_LOG_FORMAT: json
+      NTFY_VISITOR_SUBSCRIPTION_LIMIT: "10"
+      NTFY_VISITOR_REQUEST_LIMIT_BURST: "60"
+      NTFY_VISITOR_REQUEST_LIMIT_REPLENISH: 10s
+      NTFY_VISITOR_MESSAGE_DAILY_LIMIT: "200"
+      # Who may set X-Forwarded-For: the public sidecar (and the Docker gateway used by `tailscale serve`, via .env).
+      NTFY_PROXY_TRUSTED_HOSTS: ${COVE_NTFY_TRUSTED_PROXIES:-172.31.77.10}
     volumes:
       - ntfy_data:/var/lib/ntfy
-    networks: [ntfynet, edge]
+    networks:
+      ntfynet: {}
+      edge: {}
+      pubnet: { ipv4_address: 172.31.77.30 }
     ports: ["127.0.0.1:2586:8080"]
+
+  # The public Desk surface (cove.web.public_app, docs/public.md): /desk/today, its tick forms, /act/<token> and
+  # phone sign-in, nothing else (everything else is a 404). Reached only through push-ts; no host ports, no internet.
+  desk-public:
+    <<: *app
+    command: ["uvicorn", "cove.web.public_app:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers",
+              "--forwarded-allow-ips", "172.31.77.10", "--no-access-log"]   # access logs would record /act/<token>
+    mem_limit: 256m
+    cpus: 0.5
+    environment:
+      <<: *app-env
+      COVE_NTFY_URL: ${COVE_NTFY_URL:-}
+      COVE_NTFY_TOPIC: ${COVE_NTFY_TOPIC:-}
+      COVE_PUBLIC_BASE_URL: ${COVE_PUBLIC_BASE_URL:-}      # https://<public host>; empty = phone sign-in off
+      COVE_PUBLIC_LOGIN_USER: ${COVE_PUBLIC_LOGIN_USER:-}  # the one user who may sign in by phone link
+    secrets: [app_password, token_pepper, session_key, desk_action_key, ntfy_token]
+    volumes:
+      - notes_blobs:/data/blobs
+    networks:
+      db: {}
+      ntfynet: {}
+      pubnet: { ipv4_address: 172.31.77.20 }
+
+  # Tailscale Funnel sidecar (docs/public.md): its own tailnet node, so only it is public, not this machine's
+  # tailnet services. :443 -> desk-public, :8443 -> ntfy. TLS ends here; the home IP stays hidden. Signs in with
+  # the auth key in secrets/push_ts_authkey.txt if present, else prints a login URL in its logs once.
+  push-ts:
+    <<: *hardened
+    image: tailscale/tailscale@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4   # v1.104.7
+    entrypoint: ["/bin/sh", "-c", "[ -s /run/secrets/push_ts_authkey ] && export TS_AUTHKEY=\"$$(cat /run/secrets/push_ts_authkey)\"; exec /usr/local/bin/containerboot"]
+    mem_limit: 256m
+    cpus: 0.5
+    read_only: true
+    tmpfs: ["/tmp:size=16m"]
+    environment:
+      TS_USERSPACE: "true"
+      TS_HOSTNAME: ${COVE_PUBLIC_TS_HOSTNAME:-cove-desk}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SOCKET: /tmp/tailscaled.sock
+      TS_SERVE_CONFIG: /config/serve.json
+      TS_AUTH_ONCE: "true"
+    secrets: [push_ts_authkey]
+    volumes:
+      - push_ts_state:/var/lib/tailscale
+      - ./infra/push-ts:/config:ro
+    networks:
+      edge: {}
+      pubnet: { ipv4_address: 172.31.77.10 }
+    depends_on: [desk-public, ntfy]
 
   # Pocket ID: passkey sign-in (OIDC provider). All state, including uploads, lives in its own
   # Postgres database (pocketid), so there is no volume and it is covered by the nightly backup.
@@ -291,6 +355,7 @@ secrets:
   oidc_client_secret:      { file: ./secrets/oidc_client_secret.txt }   # written by scripts/setup-auth.sh
   desk_action_key:         { file: ./secrets/desk_action_key.txt }      # signs the phone-notification button links
   ntfy_token:              { file: ./secrets/ntfy_token.txt }           # publish token for the self-hosted ntfy (may be empty)
+  push_ts_authkey:         { file: ./secrets/push_ts_authkey.txt }      # Tailscale auth key for push-ts (may be empty)
 
 networks:
   db:
@@ -298,8 +363,13 @@ networks:
   edge: {}
   ntfynet:
     internal: true     # notifier <-> self-hosted ntfy only; no route to the internet, so nothing can reach a public ntfy
+  pubnet:
+    internal: true     # push-ts -> desk-public / ntfy only; fixed IPs so the apps trust X-Forwarded-For from push-ts alone
+    ipam:
+      config: [{ subnet: 172.31.77.0/24 }]
 
 volumes:
+  push_ts_state:
   ntfy_data:
   pgdata:
   notes_blobs:

@@ -91,7 +91,8 @@ def _origin(url: str | None) -> str | None:
     return f"{p.scheme}://{p.netloc}" if p.scheme in ("http", "https") and p.netloc else None
 
 
-def run_workspace(now: datetime, url: str, topic: str, bearer: str | None, click: str | None, publish=ntfy.publish) -> int:
+def run_workspace(now: datetime, url: str, topic: str, bearer: str | None, click: str | None, publish=ntfy.publish,
+                  act_base: str | None = None) -> int:
     """One round for the current workspace; returns how many notifications were sent."""
     if not enabled():
         return 0
@@ -108,7 +109,7 @@ def run_workspace(now: datetime, url: str, topic: str, bearer: str | None, click
         return 0
     sent = sent_keys()
     state = service.today(now)
-    base = _origin(click)
+    base = _origin(act_base) or _origin(click)   # COVE_ACT_URL, else the origin of COVE_DESK_URL
     akey = actiontokens.key()
     slug = context.require().workspace.slug
     count = 0
@@ -133,9 +134,23 @@ def run_workspace(now: datetime, url: str, topic: str, bearer: str | None, click
     return count
 
 
-def send_test(url: str, topic: str, bearer: str | None, publish=ntfy.publish) -> None:
-    publish(url, topic, {"title": "Desk test notification", "message": "This is a test from the Desk notifier. Nothing to do.",
-                         "priority": 2, "tags": ["white_check_mark"]}, bearer=bearer)
+def send_test(url: str, topic: str, bearer: str | None, publish=ntfy.publish, click: str | None = None,
+              actions: list[dict] | None = None) -> None:
+    n = {"title": "Desk test notification", "message": "This is a test from the Desk notifier. Nothing to do.",
+         "priority": 2, "tags": ["white_check_mark"]}
+    if click:
+        n["click"] = click
+    if actions:
+        n["actions"] = actions
+    publish(url, topic, n, bearer=bearer)
+
+
+def _test_buttons(click: str | None, act_base: str | None) -> list[dict]:
+    """One real button for the test notification (snooze 15 minutes, the shortest), so the whole path can be tried."""
+    base, key, wss = _origin(act_base) or _origin(click), actiontokens.key(), _workspaces()
+    if not (base and key and wss):
+        return []
+    return ntfy.http_actions([{"label": "Test: snooze 15 min", "op": "snooze", "arg": "15"}], base, key, wss[0].slug, 3600)
 
 
 def _workspaces() -> list[context.Workspace]:
@@ -151,11 +166,13 @@ def main() -> None:
     args = ap.parse_args()
     url, topic = os.environ.get("COVE_NTFY_URL", ""), os.environ.get("COVE_NTFY_TOPIC", "")
     click = os.environ.get("COVE_DESK_URL") or None
+    act_base = os.environ.get("COVE_ACT_URL") or None
+    pruned_on = None
     while True:
         if not (url and topic):
             log.info("notifier: COVE_NTFY_URL / COVE_NTFY_TOPIC not set, idling")
         elif args.test:
-            send_test(url, topic, ntfy.token())
+            send_test(url, topic, ntfy.token(), click=click, actions=_test_buttons(click, act_base))
             log.info("notifier: test notification sent")
             return
         else:
@@ -163,16 +180,19 @@ def main() -> None:
             for ws in _workspaces():
                 try:
                     with context.use(_principal(ws)):
-                        run_workspace(now, url, topic, ntfy.token(), click)
+                        run_workspace(now, url, topic, ntfy.token(), click, act_base=act_base)
+                        if pruned_on != now.date():
+                            actiontokens.prune()
                 except Exception as e:  # noqa: BLE001 - one broken workspace must not stop the others
                     log.warning("notifier: workspace %s failed: %s", ws.slug, type(e).__name__)
+            pruned_on = now.date()
         if args.once or args.test:
             db.close()
             return
         time.sleep(INTERVAL)
 
 
-_policy.guard(__name__, {"notes:read": ["prefs_from_settings", "enabled", "sent_keys", "sent_today", "run_workspace"], _policy.PURE: ["send_test", "main", "_origin"]})
+_policy.guard(__name__, {"notes:read": ["prefs_from_settings", "enabled", "sent_keys", "sent_today", "run_workspace"], _policy.PURE: ["send_test", "main", "_origin", "_test_buttons"]})
 
 if __name__ == "__main__":
     main()

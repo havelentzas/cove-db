@@ -16,7 +16,10 @@ Please **don't open a public issue.** Use GitHub's private vulnerability reporti
 
 ## Security model (current)
 - **Network:** the web UI, MCP server and sign-in service listen on localhost only and are published to a
-  private Tailscale tailnet. There are no inbound ports on the host.
+  private Tailscale tailnet. There are no inbound ports on the host. One exception, opt-in: the `push-ts`
+  sidecar (its own tailnet node) publishes, through Tailscale Funnel, only the minimal Desk surface
+  (`cove.web.public_app`: Today page, notification buttons, one-time phone sign-in links) and the ntfy API.
+  Everything else answers 404 there; the home IP stays hidden and no router port is opened. See `docs/public.md`.
 - **Sign-in:** passkeys only, through a self-hosted Pocket ID (invite-only, user verification required).
   The web UI is deny-by-default: server-side sessions (`__Host-` cookie, HMAC-stored tokens, 7-day idle and
   30-day absolute limits), CSRF tokens on every form, and an admin page with a security event log.
