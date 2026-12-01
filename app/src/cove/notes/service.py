@@ -778,9 +778,28 @@ def _live_by_entry_id(prefix: str, entry_id: str) -> list[dict]:
     return out
 
 
-def list_under(prefix: str, limit: int = 200) -> list[dict]:
-    """Metadata of the live notes under a folder (no content), for tools that scan a log folder."""
-    return _live_files_under(prefix, limit)
+def list_under(prefix: str, limit: int = 200, with_content: bool = False) -> list[dict]:
+    """Live notes under a folder, for tools that scan a log folder. Metadata only unless `with_content`."""
+    return _live_files_under(prefix, limit, with_content=with_content)
+
+
+def with_open_tasks(limit: int = 3000) -> list[dict]:
+    """Live notes that hold an open task (`- [ ]`) or a `due:` field, with their content, for the Desk deadline list.
+
+    Read-only. Skips Private/, any no_ai folder and Templates, matching what Desk itself shows.
+    """
+    with db.conn() as c:
+        rows = c.execute(
+            f"SELECT {META_COLS}, body FROM notes.files WHERE deleted_at IS NULL AND kind='note' "
+            "AND (body LIKE '%%[ ]%%' OR frontmatter ? 'due') "
+            "AND path NOT ILIKE 'Private/%%' AND path !~* '(^|/)(no_ai|templates?)/' "
+            "ORDER BY path LIMIT %s", (max(1, min(int(limit), 5000)),)).fetchall()
+    out = []
+    for r in rows:
+        m = _meta(r)
+        m["content"] = r["body"]
+        out.append(m)
+    return out
 
 
 def write_health_log(path: str, content: str, actor: str, base_version: int | None = None, replace: bool = False) -> dict:
@@ -819,7 +838,7 @@ _policy.guard(__name__, {
     _policy.PURE: ["sha256", "normalize_path", "kind_for", "guess_mime"],
     "notes:read": ["has_blob", "blob_file", "get", "get_by_path", "find", "changes", "manifest", "resolve",
                    "backlinks", "outgoing", "search", "folders", "tags", "history", "stats", "graph", "tree",
-                   "folder", "list_under"],
+                   "folder", "list_under", "with_open_tasks"],
     "notes:write": ["put_text", "put_attachment", "rename", "delete", "store_blob", "create_note", "append"],
     "health:log": ["write_health_log"],
 })

@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f7f7f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111113" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>Today · Desk</title>
+<style>
+/* Desk's soft dashboard look: thin borders, rounded panels, pill chips, thin bars, tinted tones. */
+:root {
+  --bg: #f7f7f5; --panel: #ffffff; --ink: #1c1c1e; --muted: #6b6b70; --line: #e4e4df;
+  --accent: #e8531f; --tone: #f1efe9; --good: #2f7d4f; --late: #b42318; --bar: #e9e8e2;
+  --radius-l: 14px; --radius-m: 10px;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #111113; --panel: #1a1a1d; --ink: #efefec; --muted: #9a9aa0; --line: #2b2b30;
+          --accent: #ff7a4d; --tone: #222226; --good: #6fcf97; --late: #ff8a7a; --bar: #2b2b30; }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+           max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+main { max-width: 640px; margin: 0 auto; display: grid; gap: 14px; }
+header h1 { margin: 0; font-size: 1.6rem; letter-spacing: -0.01em; }
+header p { margin: 2px 0 0; color: var(--muted); font-size: .9rem; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-l); padding: 16px; }
+section.tone { background: var(--tone); }
+h2 { margin: 0 0 10px; font-size: .78rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+li.row { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 8px 12px;
+  border: 1px solid var(--line); border-radius: var(--radius-m); background: var(--bg); }
+li.row .grow { flex: 1; min-width: 0; }
+li.row .t { font-weight: 600; overflow-wrap: anywhere; }
+li.row .s { color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
+.chip { display: inline-flex; align-items: center; min-height: 28px; padding: 2px 10px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--tone); font-size: .8rem; white-space: nowrap; }
+.chip.late { color: var(--late); border-color: currentColor; background: transparent; }
+.chip.warn { color: var(--accent); border-color: currentColor; background: transparent; }
+.chip.ok { color: var(--good); border-color: currentColor; background: transparent; }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.stat { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-m); padding: 10px 12px; }
+.stat b { display: block; font-size: 1.5rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.stat span { color: var(--muted); font-size: .8rem; }
+.bar { height: 6px; border-radius: 999px; background: var(--bar); overflow: hidden; margin-top: 8px; }
+.bar > i { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
+.quest { padding: 8px 0; min-height: 44px; }
+.quest + .quest { border-top: 1px solid var(--line); }
+.quest .top { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.empty, .cov { color: var(--muted); font-size: .9rem; }
+.cov p { margin: 0 0 6px; }
+footer { color: var(--muted); font-size: .8rem; text-align: center; }
+a { color: var(--accent); }
+a.back { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="back" href="/">&larr; cove</a>
+    <h1>Today</h1>
+    <p>{{ d.today }} · the day starts at {{ d.day_start }}</p>
+  </header>
+
+  <div class="stats" aria-label="Progress">
+    <div class="stat"><b>{{ d.level.level }}</b><span>Level</span></div>
+    <div class="stat"><b>{{ "{:,}".format(d.xp) }}</b><span>Total XP</span></div>
+    <div class="stat"><b>{{ d.streak.current }}</b><span>Day streak{% if d.streak.todayDone %} · done today{% endif %}</span></div>
+  </div>
+  <section class="tone">
+    <h2>Level {{ d.level.level }}</h2>
+    <div>{{ "{:,}".format(d.level.into) }} / {{ "{:,}".format(d.level.span) }} XP to the next level</div>
+    <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="{{ d.level.span }}" aria-valuenow="{{ d.level.into }}"><i style="width: {{ (100 * d.level.into / d.level.span) | round(1) if d.level.span else 0 }}%"></i></div>
+  </section>
+
+  <section>
+    <h2>Routines left today</h2>
+    {% if d.routines_due %}
+    <ul>
+      {% for r in d.routines_due %}
+      <li class="row">
+        <div class="grow"><div class="t">{{ r.title }}</div>
+          <div class="s">{% if r.anchor %}{{ r.anchor }}{% endif %}{% if r.tinyStep %}{% if r.anchor %} · {% endif %}tiny step: {{ r.tinyStep }}{% endif %}</div></div>
+        {% if r.cue %}<span class="chip {{ 'warn' if r.pastCue else '' }}">{{ r.cue }}</span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="empty">Nothing left. {{ d.routines_done | length }} of {{ d.routines_total }} routines done today.</p>{% endif %}
+    {% if d.routines_done and d.routines_due %}<p class="empty" style="margin:10px 0 0">Done: {{ d.routines_done | join(", ") }}</p>{% endif %}
+  </section>
+
+  <section>
+    <h2>Deadlines</h2>
+    {% if d.deadlines %}
+    <ul>
+      {% for x in d.deadlines %}
+      <li class="row">
+        <div class="grow"><div class="t">{{ x.title }}</div><div class="s">{{ x.project }} · {{ x.due }}</div></div>
+        <span class="chip {{ 'late' if x.days < 0 else ('warn' if x.days <= 1 else '') }}">{{ x.label }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="empty">No overdue or upcoming deadlines in the next 14 days.</p>{% endif %}
+  </section>
+
+  <section>
+    <h2>Quests · {{ "{:,}".format(d.today_words) }} words today</h2>
+    {% for q in d.quests %}
+    <div class="quest">
+      <div class="top"><span>{{ q.label }}</span>
+        <span class="chip {{ 'ok' if q.done else '' }}">{% if q.done %}Done{% else %}{{ "{:,}".format(q.progress) }} / {{ "{:,}".format(q.target) }}{% endif %}{% if q.xp %} · +{{ q.xp }} XP{% endif %}</span></div>
+      <div class="bar"><i style="width: {{ 100 if q.done else (100 * q.progress / q.target) | round(1) }}%"></i></div>
+    </div>
+    {% endfor %}
+  </section>
+
+  <section class="cov">
+    <h2>What this does not include</h2>
+    {% for c in d.coverage %}<p>{{ c }}</p>{% endfor %}
+  </section>
+  <footer>Read-only view of your vault. Edit in Obsidian.</footer>
+</main>
+</body>
+</html>

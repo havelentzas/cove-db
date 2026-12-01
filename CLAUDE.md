@@ -76,6 +76,9 @@ pastel washes and blurred shadows (the user rejected that look as "too AI"). Cop
 - `app/src/cove/notes/fitness.py` — Desk-format Health log: render/validate/log/read (writes only via
   `notes.service.write_health_log`, scope `health:log`); `fitness_render.py` is the pure port of the Desk renderers,
   checked against `tests/fixtures/fitness/golden.json`. See `docs/fitness.md`.
+- `app/src/cove/desk/` — read-only port of Desk's calculations (`game`, `xplog`, `routines`, `deadlines`, all PURE),
+  `state.py` (builds the Today data) and `service.py` (`today()`, scope `notes:read`); page `web/desk_web.py` at
+  `/desk/today` (GET only). Checked against `tests/fixtures/desk/golden.json`, generated from Desk's own code. See `docs/desk.md`.
 - `app/src/cove/web/notes_api.py` — token-authenticated sync API `/api/notes/*`; `web/notes_web.py` — `/notes`
   pages and `/settings/devices`.
 - `app/src/cove/fabric/` — the integration layer: `core` (manifests, `ask`/`gather`, `Result`/`Unavailable`,
