@@ -58,3 +58,11 @@ and a message id); titles, bodies and links stay on this machine. Set `COVE_NTFY
 in `.env`. The topic name and the phone login are in `.env` / `secrets/ntfy_phone_login.txt` (both git-ignored).
 iOS: install ntfy from the App Store, Settings > Add user (server URL, user `phone`), then subscribe to the topic on that
 server. Test with `docker compose run --rm notifier python -m cove.desk.notifier --test`.
+
+## Web actions (Today page)
+
+`/desk/today` has Done buttons for routines and Tick buttons for open tasks.
+
+- Routine Done appends one line to `Desk/actions/cove-YYYY-MM.md` (written only by CoveDB). The Desk plugin applies it through its safe-write path and acknowledges it in `Desk/actions/applied/<deviceId>.md`. The page shows "Queued" until then. The latest entry per routine and day wins, and entries older than 48 hours are skipped.
+- Task Tick edits the single task line (appends the done date) through the notes service with the note's current version. The line is found by (path, line, raw text), then by a unique exact match, otherwise refused. Private, no_ai and template notes are refused, as are repeating tasks.
+- Both use the `desk:act` scope. Pages use CSRF like every other POST.

@@ -56,6 +56,11 @@ li.row .s { color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
 .cov p { margin: 0 0 6px; }
 footer { color: var(--muted); font-size: .8rem; text-align: center; }
 a { color: var(--accent); }
+form.inline { margin: 0; }
+button.act { min-height: 44px; min-width: 44px; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--tone); color: var(--ink); font: inherit; font-size: .85rem; cursor: pointer; }
+button.act:hover, button.act:focus-visible { border-color: var(--accent); color: var(--accent); }
+.flash { background: var(--tone); border: 1px solid var(--line); border-radius: var(--radius-m); padding: 10px 14px; font-size: .9rem; }
 a.back { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
 </style>
 </head>
@@ -66,6 +71,8 @@ a.back { display: inline-flex; align-items: center; min-height: 44px; text-decor
     <h1>Today</h1>
     <p>{{ d.today }} · the day starts at {{ d.day_start }}</p>
   </header>
+
+  {% if msg %}<div class="flash" role="status">{{ msg }}</div>{% endif %}
 
   <div class="stats" aria-label="Progress">
     <div class="stat"><b>{{ d.level.level }}</b><span>Level</span></div>
@@ -87,6 +94,8 @@ a.back { display: inline-flex; align-items: center; min-height: 44px; text-decor
         <div class="grow"><div class="t">{{ r.title }}</div>
           <div class="s">{% if r.anchor %}{{ r.anchor }}{% endif %}{% if r.tinyStep %}{% if r.anchor %} · {% endif %}tiny step: {{ r.tinyStep }}{% endif %}</div></div>
         {% if r.cue %}<span class="chip {{ 'warn' if r.pastCue else '' }}">{{ r.cue }}</span>{% endif %}
+        {% if pending.get(r.id) %}<span class="chip ok">Queued</span>
+        {% else %}<form class="inline" method="post" action="/desk/act/routine">{{ csrf_field() }}<input type="hidden" name="routine" value="{{ r.id }}"><button class="act" aria-label="Mark {{ r.title }} done">Done</button></form>{% endif %}
       </li>
       {% endfor %}
     </ul>
@@ -102,6 +111,7 @@ a.back { display: inline-flex; align-items: center; min-height: 44px; text-decor
       <li class="row">
         <div class="grow"><div class="t">{{ x.title }}</div><div class="s">{{ x.project }} · {{ x.due }}</div></div>
         <span class="chip {{ 'late' if x.days < 0 else ('warn' if x.days <= 1 else '') }}">{{ x.label }}</span>
+        {% if x.line >= 0 and not x.no_ai %}<form class="inline" method="post" action="/desk/act/task">{{ csrf_field() }}<input type="hidden" name="path" value="{{ x.path }}"><input type="hidden" name="line" value="{{ x.line }}"><input type="hidden" name="raw" value="{{ x.raw }}"><button class="act" aria-label="Tick {{ x.title }}">Tick</button></form>{% endif %}
       </li>
       {% endfor %}
     </ul>
@@ -123,7 +133,7 @@ a.back { display: inline-flex; align-items: center; min-height: 44px; text-decor
     <h2>What this does not include</h2>
     {% for c in d.coverage %}<p>{{ c }}</p>{% endfor %}
   </section>
-  <footer>Read-only view of your vault. Edit in Obsidian.</footer>
+  <footer>Tick routines and tasks here; everything else is edited in Obsidian.</footer>
 </main>
 </body>
 </html>

@@ -830,6 +830,55 @@ def write_health_log(path: str, content: str, actor: str, base_version: int | No
                      base_version if base_version is not None else existing["version"], actor)
 
 
+DESK_ACTION_LOG = re.compile(r"Desk/actions/cove-\d{4}-\d{2}\.md")
+
+
+def write_desk_action(path: str, line: str, actor: str) -> dict:
+    """Append one line to the website action log `Desk/actions/cove-YYYY-MM.md`, the only note CoveDB writes for Desk.
+
+    Desk reads the log and applies each entry through its own safe writer. The path and the line shape are fixed.
+    """
+    p = normalize_path(path)
+    if not DESK_ACTION_LOG.fullmatch(p):
+        raise Invalid(f"{p!r} is not a Desk action log path (Desk/actions/cove-YYYY-MM.md)")
+    if "\n" in line or "\r" in line or not line.startswith("- ") or len(line) > 600:
+        raise Invalid("an action log entry is one line starting with '- '")
+    header = "# CoveDB actions\n\nAppend-only. Written by CoveDB, applied by Desk on each device. Do not edit.\n\n"
+    for _ in range(3):
+        existing = _live_file(p, with_content=True)
+        if not existing:
+            res = _put_text(uuid.uuid4(), p, header + line + "\n", None, actor)
+        else:
+            body = (existing.get("content") or "").rstrip("\n") + "\n" + line + "\n"
+            res = _put_text(existing["id"], existing["path"], body, existing["version"], actor)
+        if res["status"] != "conflict":
+            return res
+    raise Invalid("the action log kept changing; try again")
+
+
+def tick_task(path: str, line: int, raw: str, date: str, actor: str) -> dict:
+    """Tick one open task in a note: one line, `[ ]` to `[x]` and a done date, checked before and after (desk/taskedit.py).
+
+    Written against the version just read, so a concurrent edit is merged, never overwritten. Refuses Private/, no_ai and
+    templates, recurring tasks, and any task it can't find uniquely.
+    """
+    from cove.desk import taskedit
+    p = normalize_path(path)
+    if not p.lower().endswith(".md") or re.search(r"(^|/)(private|no_ai|templates?)(/|$)", p, re.I):
+        raise Invalid("that note can't be changed from here")
+    note = _live_file(p)
+    if not note:
+        raise NotFound(f"no note at {p!r}")
+    try:
+        new = taskedit.ticked(note.get("content") or "", int(line), raw, date)
+    except taskedit.TaskError as e:
+        raise Invalid(str(e)) from None
+    res = _put_text(note["id"], note["path"], new, note["version"], actor)
+    if res["status"] == "conflict":
+        raise Invalid("the note changed at the same moment; try again")
+    return res
+
+
 # ================================================================== authorization
 # Every public function is checked against the caller's scopes (cove.auth.policy); a test fails if one is missing.
 from cove.auth import policy as _policy  # noqa: E402
@@ -841,4 +890,5 @@ _policy.guard(__name__, {
                    "folder", "list_under", "with_open_tasks"],
     "notes:write": ["put_text", "put_attachment", "rename", "delete", "store_blob", "create_note", "append"],
     "health:log": ["write_health_log"],
+    "desk:act": ["write_desk_action", "tick_task"],
 })

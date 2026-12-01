@@ -52,7 +52,7 @@ def build_deadlines(task_notes: list[dict], today: str, window: int = DEADLINE_W
             out.append({"title": title, "project": title, "due": due, "path": n["path"], "line": -1, "no_ai": no_ai})
         for t in dl.extract_tasks(n.get("content") or ""):
             if t["due"]:
-                out.append({"title": t["text"], "project": title, "due": t["due"], "path": n["path"], "line": t["line"], "no_ai": no_ai})
+                out.append({"title": t["text"], "project": title, "due": t["due"], "path": n["path"], "line": t["line"], "raw": t["raw"], "no_ai": no_ai})
     shown = []
     for d in dl.sort_deadlines(out):
         days = days_until(d["due"], today)
@@ -86,7 +86,7 @@ def build_state(now: datetime, *, day_start: str = DEFAULT_DAY_START, goal: int 
         notes.append("No XP logs found yet (Desk/xp-log), so XP, level and streak start from zero.")
     return {
         "today": today, "day_start": day_start, "goal": goal,
-        "routines_due": due, "routines_done": done_today, "routines_total": len(defs),
+        "routine_ids": [d["id"] for d in defs], "routines_due": due, "routines_done": done_today, "routines_total": len(defs),
         "deadlines": build_deadlines(task_notes, today),
         "xp": xp, "level": game.level_for(xp), "streak": game.streak_for(days, today),
         "quests": game.quests_for(days, today, goal), "today_words": days.get(today, {}).get("words", 0),

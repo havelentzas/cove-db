@@ -24,6 +24,7 @@ SCOPES = {
     "notes:write": "Create and edit notes",
     "health:log": "Log meals, workouts, weigh-ins and water in the Health log, and void or restore those entries. "
                   "Nothing else in the vault",
+    "desk:act": "Tick Desk routines and tasks from the Today page or a phone notification. Nothing else in the vault",
     "notes:sync": "Two-way sync of the whole vault (the Obsidian plugin)",
     "messages:read": "Read your message archive (iMessage, SMS, WhatsApp)",
     "messages:write": "Curate messages: link senders to people, hide conversations from agents, archive",

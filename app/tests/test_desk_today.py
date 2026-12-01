@@ -55,14 +55,13 @@ def test_no_routine_notes_falls_back_to_desk_defaults(database):
     assert d["routines_total"] == 6 and any("built-in" in c for c in d["coverage"])
 
 
-def test_page_renders_and_is_read_only(vault, browser):
+def test_page_renders_and_does_not_leak(vault, browser):
     r = browser.get("/desk/today")
     assert r.status_code == 200 and "Dishes" in r.text and "Draft intro" in r.text
     assert "viewport-fit=cover" in r.text and "safe-area-inset-bottom" in r.text
     assert "starts at 04:00" in r.text and "Private/ is not synced" in r.text
     assert "hidden thing" not in r.text and "hush thing" not in r.text
     assert r.headers["cache-control"] == "no-store"
-    assert "<form" not in r.text
     for verb in ("post", "put", "patch", "delete"):
         assert getattr(browser.client, verb)("/desk/today", headers={"origin": "https://cove.test"}).status_code in (403, 405)
 
