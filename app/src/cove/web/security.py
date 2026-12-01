@@ -61,7 +61,7 @@ class RateLimiter:
         return True, 0
 
 
-LIMITS = {"api": 3000, "write": 240, "read": 1200, "auth": 30}   # per client per minute
+LIMITS = {"api": 3000, "write": 240, "read": 1200, "auth": 30, "act": 20}   # per client per minute
 limiter = RateLimiter()
 
 
@@ -82,6 +82,8 @@ async def middleware(request: Request, call_next):
     if not path.startswith(PUBLIC_ASSETS) and path != "/healthz":
         if path == "/login" or path.startswith("/auth/"):
             bucket = "auth"           # sign-in attempts: tight, per IP
+        elif path.startswith("/act/") and request.method == "POST":
+            bucket = "act"            # token-authorized phone buttons: tight, per IP
         elif path.startswith("/api/"):
             bucket = "api"
         else:

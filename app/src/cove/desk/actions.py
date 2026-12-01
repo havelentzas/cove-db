@@ -12,6 +12,7 @@ import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
+from cove import db
 from cove.auth import policy as _policy
 from cove.desk import routines as r
 from cove.desk import service as desk
@@ -51,14 +52,14 @@ def applied_ids(texts: list[str]) -> set[str]:
     return {m.group(1) for t in texts for m in re.finditer(r"^- ([a-f0-9]{6,32}) (?:applied|skipped)\b", t, re.M)}
 
 
-def routine_done(routine_id: str, done: bool, actor: str, now: datetime | None = None) -> dict:
+def routine_done(routine_id: str, done: bool, actor: str, now: datetime | None = None, mode: str | None = None) -> dict:
     """Queue a tick (or untick) of one of today's routines. Desk applies it within about a minute."""
     now = now or datetime.now(timezone.utc)
     st = desk.today(now)
     if not _ID.fullmatch(routine_id or "") or routine_id not in st["routine_ids"]:
         raise notes.Invalid("unknown routine")
     action_id = uuid.uuid4().hex[:12]
-    notes.write_desk_action(log_path(now), action_line(action_id, now, {"op": "routine", "routine": routine_id, "day": st["today"], "done": bool(done)}), actor)
+    notes.write_desk_action(log_path(now), action_line(action_id, now, {"op": "routine", "routine": routine_id, "day": st["today"], "done": bool(done), **({"mode": mode} if mode else {})}), actor)
     return {"id": action_id, "routine": routine_id, "done": bool(done)}
 
 
@@ -67,6 +68,37 @@ def tick_task(path: str, line: int, raw: str, actor: str, now: datetime | None =
     today = desk.today(now)["today"]
     notes.tick_task(path, line, raw, today, actor)
     return {"path": path, "line": line}
+
+
+def snooze(minutes: int, now: datetime | None = None) -> datetime:
+    """Hold all phone notifications for this workspace for 15 minutes up to 12 hours."""
+    now = now or datetime.now(timezone.utc)
+    until = now + timedelta(minutes=min(max(int(minutes), 15), 720))
+    with db.conn() as c:
+        c.execute("INSERT INTO desk.notifier_state (name, value) VALUES ('snooze', %s::jsonb) "
+                  "ON CONFLICT (name) DO UPDATE SET value = excluded.value, updated_at = now()", (json.dumps({"until": until.isoformat()}),))
+    return until
+
+
+def snoozed_until() -> datetime | None:
+    with db.conn() as c:
+        row = c.execute("SELECT value FROM desk.notifier_state WHERE name = 'snooze'").fetchone()
+    try:
+        return datetime.fromisoformat(row["value"]["until"]) if row else None
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def run_token_op(op: str, arg: str, actor: str, now: datetime | None = None) -> str:
+    """Do what a verified notification button asks. Returns a short past-tense sentence for the result page."""
+    now = now or datetime.now(timezone.utc)
+    if op in ("done", "tiny"):
+        routine_done(arg, True, actor, now, mode="tiny" if op == "tiny" else None)
+        return "Marked done. It will show in your daily note within a minute." if op == "done" else "Tiny step counted. It will show in your daily note within a minute."
+    if op == "snooze":
+        until = snooze(int(arg), now)
+        return f"Snoozed until {r.clock_in_zone(until)}."
+    raise notes.Invalid("unknown action")
 
 
 def pending_routines(now: datetime | None = None) -> dict:
@@ -86,6 +118,6 @@ def pending_routines(now: datetime | None = None) -> dict:
 
 _policy.guard(__name__, {
     _policy.PURE: ["log_path", "action_line", "parse_log", "applied_ids"],
-    "desk:act": ["routine_done", "tick_task"],
-    "notes:read": ["pending_routines"],
+    "desk:act": ["routine_done", "tick_task", "snooze", "run_token_op"],
+    "notes:read": ["pending_routines", "snoozed_until"],
 })

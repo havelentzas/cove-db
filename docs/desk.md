@@ -66,3 +66,13 @@ server. Test with `docker compose run --rm notifier python -m cove.desk.notifier
 - Routine Done appends one line to `Desk/actions/cove-YYYY-MM.md` (written only by CoveDB). The Desk plugin applies it through its safe-write path and acknowledges it in `Desk/actions/applied/<deviceId>.md`. The page shows "Queued" until then. The latest entry per routine and day wins, and entries older than 48 hours are skipped.
 - Task Tick edits the single task line (appends the done date) through the notes service with the note's current version. The line is found by (path, line, raw text), then by a unique exact match, otherwise refused. Private, no_ai and template notes are refused, as are repeating tasks.
 - Both use the `desk:act` scope. Pages use CSRF like every other POST.
+
+## Notification buttons (Done, Tiny step, Snooze)
+
+The morning digest carries up to three ntfy buttons: Done and Tiny step for the first routine due, and Snooze 2 h. Deadline alerts carry Snooze 4 h. Buttons only appear when `COVE_DESK_URL` is set (its origin is used for the links) and `secrets/desk_action_key.txt` exists.
+
+- Each button is a one-off link `POST /act/<token>`. The token names the workspace, the action and its argument, is signed (HMAC-SHA256, secret `desk_action_key`), expires with the notification window (at most 24 h), and is recorded in `desk.action_tokens_used` before it runs, so it works once. It holds no note text.
+- The POST needs no session: the token is the credential. It runs with only `desk:act` and `notes:read`. POSTs to `/act/` are limited to 20 per minute per IP.
+- Opening the link in a browser (GET) needs a normal sign-in and shows a confirm page; nothing happens until you press the button.
+- Done and Tiny step queue the routine tick in the action log (Tiny step is recorded with `"mode":"tiny"`; Desk counts it as done). Snooze holds all notifications for the workspace until the time passed (`desk.notifier_state`, name `snooze`).
+- The phone must be on the tailnet for the buttons to work. To rotate the key, replace the file and rebuild; old links stop working.

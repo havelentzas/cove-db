@@ -63,6 +63,20 @@ def _tier_title(days: int) -> str:
     return {0: "Due today", 1: "Due tomorrow", -1: "Overdue"}.get(days, f"Due in {days} days")
 
 
+def _short(title: str, n: int = 16) -> str:
+    return title if len(title) <= n else title[: n - 1] + "…"
+
+
+def _digest_actions(state: dict) -> list[dict]:
+    """Button specs (the notifier signs them): finish or take the tiny step on the first routine due, or hold messages."""
+    due = [x for x in state.get("routines_due", []) if x.get("id")]
+    out = []
+    if due:
+        out = [{"op": "done", "arg": due[0]["id"], "label": f"Done: {_short(due[0]['title'])}"},
+               {"op": "tiny", "arg": due[0]["id"], "label": "Tiny step"}]
+    return out + [{"op": "snooze", "arg": "120", "label": "Snooze 2 h"}]
+
+
 def digest(state: dict, now: datetime, prefs: dict, click: str | None) -> dict | None:
     clock = r.clock_in_zone(now)
     if not in_window(clock, prefs["digest_at"], prefs["digest_window_h"]):
@@ -86,7 +100,7 @@ def digest(state: dict, now: datetime, prefs: dict, click: str | None) -> dict |
     if streak:
         lines.append(f"Writing streak: {_n(streak, 'day')}")
     n = {"keys": [f"digest:{day}"], "rule": "digest", "title": f"Good morning: {_n(len(routines), 'routine')}, {_n(len(soon), 'deadline')} soon",
-         "message": "\n".join(lines), "priority": 3, "tags": ["sunrise"], "click": click, "actions": []}
+         "message": "\n".join(lines), "priority": 3, "tags": ["sunrise"], "click": click, "actions": _digest_actions(state)}
     return n
 
 
@@ -111,7 +125,8 @@ def deadlines(state: dict, now: datetime, prefs: dict, click: str | None) -> lis
         names = [f"{p} ({c})" if c > 1 else p for p, c in per_note.items()]
         shown = "\n".join(names[:5]) + (f"\nand {len(names) - 5} more" if len(names) > 5 else "")
         out.append({"keys": keys, "rule": "deadline", "title": f"{_tier_title(days)}: {_n(len(items), 'item')}",
-                    "message": shown, "priority": 4 if days <= 0 else 3, "tags": ["calendar"], "click": click, "actions": []})
+                    "message": shown, "priority": 4 if days <= 0 else 3, "tags": ["calendar"], "click": click,
+                    "actions": [{"op": "snooze", "arg": "240", "label": "Snooze 4 h"}]})
     return out
 
 

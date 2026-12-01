@@ -34,6 +34,7 @@ PUBLIC_PATHS = {"/healthz", "/login", "/auth/start", "/auth/callback"}
 PUBLIC_PREFIXES = ("/static/", "/brand/")
 TOKEN_PREFIXES = ("/api/notes/",)                       # bearer device tokens, not sessions
 API_PREFIX = "/api/v1/"                                  # personal tokens or a session (docs/fabric.md)
+ACTION_PREFIX = "/act/"                                  # POST here is authorized by a signed single-use token (desk/actiontokens.py); GET needs sign-in
 INGEST_PREFIX = "/api/v1/messages/ingest/"              # the only place ingest tokens work
 NO_WORKSPACE_OK = ("/account", "/admin", "/auth/logout")  # reachable before you have a workspace
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
@@ -73,6 +74,9 @@ async def middleware(request: Request, call_next):
     path = request.url.path
     if is_public(path):
         return await call_next(request)
+
+    if path.startswith(ACTION_PREFIX) and request.method == "POST":
+        return await call_next(request)   # the route verifies the token and binds the workspace itself
 
     if path.startswith(TOKEN_PREFIXES):
         auth = request.headers.get("authorization", "")

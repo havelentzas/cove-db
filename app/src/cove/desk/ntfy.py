@@ -27,6 +27,15 @@ def token() -> str | None:
     return secrets.get("ntfy_token", required=False)
 
 
+def http_actions(specs: list[dict], base: str | None, key: str | None, workspace: str, ttl: int) -> list[dict]:
+    """ntfy `http` buttons for action specs. Each gets its own signed single-use token. No base URL or key: no buttons."""
+    if not (base and key and specs):
+        return []
+    from cove.desk import actiontokens as t
+    return [{"action": "http", "label": s["label"], "method": "POST", "clear": True,
+             "url": f"{base.rstrip('/')}/act/{t.sign(key, workspace, s['op'], s['arg'], ttl)}"} for s in specs[:3]]
+
+
 def build_body(topic: str, n: dict) -> dict:
     body = {"topic": topic, "title": n["title"], "message": n["message"], "priority": n.get("priority", 3), "tags": n.get("tags", [])}
     if n.get("click"):
@@ -62,4 +71,4 @@ def publish(url: str, topic: str, n: dict, *, bearer: str | None = None, retries
     raise SendError(last)
 
 
-_policy.guard(__name__, {_policy.PURE: ["token", "build_body", "publish"]})
+_policy.guard(__name__, {_policy.PURE: ["http_actions", "token", "build_body", "publish"]})

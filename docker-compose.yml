@@ -20,7 +20,7 @@ x-app: &app
   cpus: 2
   environment: &app-env
     COVE_TIMEZONE: ${COVE_TIMEZONE:-Europe/Amsterdam}
-  secrets: [app_password, readonly_password, token_pepper, session_key, oidc_client_secret]
+  secrets: [app_password, readonly_password, token_pepper, session_key, oidc_client_secret, desk_action_key]
   volumes:
     - notes_blobs:/data/blobs
   networks: [db, edge]
@@ -139,7 +139,7 @@ services:
       COVE_NTFY_URL: ${COVE_NTFY_URL:-}
       COVE_NTFY_TOPIC: ${COVE_NTFY_TOPIC:-}
       COVE_DESK_URL: ${COVE_DESK_URL:-}
-    secrets: [app_password, ntfy_token]
+    secrets: [app_password, ntfy_token, desk_action_key]
     networks: [db, ntfynet]
     volumes: []
 
@@ -289,6 +289,7 @@ secrets:
   pocketid_encryption_key: { file: ./secrets/pocketid_encryption_key.txt }
   pocketid_api_key:        { file: ./secrets/pocketid_api_key.txt }
   oidc_client_secret:      { file: ./secrets/oidc_client_secret.txt }   # written by scripts/setup-auth.sh
+  desk_action_key:         { file: ./secrets/desk_action_key.txt }      # signs the phone-notification button links
   ntfy_token:              { file: ./secrets/ntfy_token.txt }           # publish token for the self-hosted ntfy (may be empty)
 
 networks:

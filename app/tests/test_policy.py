@@ -18,12 +18,12 @@ PUBLIC = "https://cove.test"
 def test_every_service_function_is_guarded():
     from cove.crm import fabric as people_fabric
     from cove.fabric import aggregate, core, events, services
-    from cove.desk import actions, taskedit, deadlines, game, ntfy, notifier, routines, rules, service as desk_service, state, xplog
+    from cove.desk import actions, actiontokens, taskedit, deadlines, game, ntfy, notifier, routines, rules, service as desk_service, state, xplog
     from cove.notes import fabric as notes_fabric, fitness
     from cove.messages import fabric as messages_fabric, ingest, service as messages
     from cove.messages.importers import whatsapp
     for module in (svc, notes, fitness, core, services, events, aggregate, people_fabric, notes_fabric, messages,
-                   messages_fabric, ingest, whatsapp, deadlines, game, routines, desk_service, state, xplog, ntfy, notifier, rules, actions, taskedit):
+                   messages_fabric, ingest, whatsapp, deadlines, game, routines, desk_service, state, xplog, ntfy, notifier, rules, actions, actiontokens, taskedit):
         assert policy.unguarded(module) == [], module.__name__
 
 

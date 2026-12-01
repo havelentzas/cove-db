@@ -20,7 +20,7 @@ from jinja2 import pass_context
 
 from cove import brand, context
 from cove.auth import policy
-from cove.web import (agents, api_v1, auth, desk_web, hub, messages_api, messages_web, notes_api, notes_web, panels,
+from cove.web import (act_web, agents, api_v1, auth, desk_web, hub, messages_api, messages_web, notes_api, notes_web, panels,
                       security, services_web)
 from cove.crm import service as svc
 from cove.templating import FormError, form_to_record, load_template, record_to_form
@@ -461,6 +461,7 @@ from cove.web import ethos  # noqa: E402  (the /ethos page; ETHOS.md rendered)
 app.include_router(ethos.router)
 app.include_router(notes_web.router)
 app.include_router(desk_web.router)
+app.include_router(act_web.router)
 app.include_router(notes_web.settings)
 app.include_router(notes_api.router)
 app.include_router(services_web.router)

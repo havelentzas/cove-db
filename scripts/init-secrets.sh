@@ -8,7 +8,7 @@ put() { printf '%s' "$2" > "secrets/$1.txt"; chmod 644 "secrets/$1.txt"; echo "c
 rand() { python3 -c "import secrets; print(secrets.token_urlsafe(48), end='')"; }
 
 for name in postgres_password app_password readonly_password token_pepper session_key restic_password \
-            pocketid_db_password pocketid_api_key; do
+            pocketid_db_password pocketid_api_key desk_action_key; do
   new "$name" && put "$name" "$(rand)"
 done
 new pocketid_encryption_key && put pocketid_encryption_key "$(python3 -c "import base64, os; print(base64.b64encode(os.urandom(32)).decode(), end='')")"

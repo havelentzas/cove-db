@@ -46,6 +46,8 @@ def test_every_route_requires_sign_in(database):
             assert r.status_code == 401 and r.headers["www-authenticate"] == "Bearer", (method, path)
         elif path.startswith(auth.API_PREFIX):   # JSON API: 401 with the error envelope, never a redirect
             assert r.status_code == 401 and r.json()["error"]["code"] == "unauthorized", (method, path)
+        elif path.startswith(auth.ACTION_PREFIX) and method == "POST":   # the token is the credential, never a session
+            assert r.status_code in (400, 503), (method, path, r.status_code)
         elif method == "GET":
             assert r.status_code == 303 and r.headers["location"].startswith("/login?next="), (method, path)
         else:
@@ -58,6 +60,7 @@ def test_public_paths_are_only_the_expected_ones():
     assert auth.PUBLIC_PATHS == {"/healthz", "/login", "/auth/start", "/auth/callback"}
     assert auth.PUBLIC_PREFIXES == ("/static/", "/brand/")
     assert auth.TOKEN_PREFIXES == ("/api/notes/",)    # device tokens instead of sessions
+    assert auth.ACTION_PREFIX == "/act/"              # POST only, signed single-use token
 
 
 def test_login_redirect_keeps_target_and_htmx_gets_401(database):

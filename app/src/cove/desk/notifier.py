@@ -18,10 +18,11 @@ import logging
 import os
 import time
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 from cove import context, db
 from cove.auth import policy as _policy
-from cove.desk import ntfy, rules, service
+from cove.desk import actions, actiontokens, ntfy, rules, service
 from cove.desk import routines as r
 from cove.fabric import services as fab_services
 
@@ -85,6 +86,11 @@ def _heartbeat(info: dict) -> None:
                   "ON CONFLICT (name) DO UPDATE SET value = excluded.value, updated_at = now()", (json.dumps(info),))
 
 
+def _origin(url: str | None) -> str | None:
+    p = urlsplit(url or "")
+    return f"{p.scheme}://{p.netloc}" if p.scheme in ("http", "https") and p.netloc else None
+
+
 def run_workspace(now: datetime, url: str, topic: str, bearer: str | None, click: str | None, publish=ntfy.publish) -> int:
     """One round for the current workspace; returns how many notifications were sent."""
     if not enabled():
@@ -97,8 +103,14 @@ def run_workspace(now: datetime, url: str, topic: str, bearer: str | None, click
     _heartbeat({"at": now.isoformat(), "quiet": quiet, "window_open": open_window})
     if quiet or not open_window:
         return 0
+    held = actions.snoozed_until()
+    if held and now < held:
+        return 0
     sent = sent_keys()
     state = service.today(now)
+    base = _origin(click)
+    akey = actiontokens.key()
+    slug = context.require().workspace.slug
     count = 0
     budget = prefs["cap"] - sent_today(_midnight_utc(now))
     for n in rules.evaluate(state, now, prefs, sent, click):
@@ -108,7 +120,8 @@ def run_workspace(now: datetime, url: str, topic: str, bearer: str | None, click
         if budget <= 0:
             _finish(keys, "dropped", 0, "daily cap")
             continue
-        n = {**n, "keys": keys}
+        ttl = int((rules.expires_at(n, now, prefs) - now).total_seconds())
+        n = {**n, "keys": keys, "actions": ntfy.http_actions(n.get("actions") or [], base, akey, slug, ttl)}
         try:
             publish(url, topic, n, bearer=bearer)
             _finish(keys, "sent", 1)
@@ -159,7 +172,7 @@ def main() -> None:
         time.sleep(INTERVAL)
 
 
-_policy.guard(__name__, {"notes:read": ["prefs_from_settings", "enabled", "sent_keys", "sent_today", "run_workspace"], _policy.PURE: ["send_test", "main"]})
+_policy.guard(__name__, {"notes:read": ["prefs_from_settings", "enabled", "sent_keys", "sent_today", "run_workspace"], _policy.PURE: ["send_test", "main", "_origin"]})
 
 if __name__ == "__main__":
     main()
