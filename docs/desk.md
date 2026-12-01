@@ -48,3 +48,13 @@ minute it checks each workspace; only while a rule's window is open does it buil
   The `ntfynet` network is internal: the notifier cannot reach a public ntfy server.
 - In Desk set Phone push to "CoveDB sends them" so Desk sends no phone pushes of its own.
 - `docker compose run --rm notifier python -m cove.desk.notifier --test` sends one labeled test notification.
+
+## Self-hosted ntfy (tailnet only)
+`ntfy` container (pinned image, `deny-all`, signup off). The notifier publishes over the internal `ntfynet` network
+(`http://ntfy:8080`, write-only user `desk-notifier`, token in the `ntfy_token` secret). The phone subscribes with a
+read-only user `phone` through `tailscale serve --https=2443 http://127.0.0.1:2586` (tailnet only, never Funnel).
+`upstream-base-url: https://ntfy.sh` is set because iOS needs it: ntfy.sh then only gets a poll ping (a hash of the topic
+and a message id); titles, bodies and links stay on this machine. Set `COVE_NTFY_PUBLIC_URL` (the tailnet URL, port 2443)
+in `.env`. The topic name and the phone login are in `.env` / `secrets/ntfy_phone_login.txt` (both git-ignored).
+iOS: install ntfy from the App Store, Settings > Add user (server URL, user `phone`), then subscribe to the topic on that
+server. Test with `docker compose run --rm notifier python -m cove.desk.notifier --test`.

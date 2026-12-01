@@ -143,6 +143,34 @@ services:
     networks: [db, ntfynet]
     volumes: []
 
+  # Self-hosted ntfy (docs/desk.md): phone pushes without titles or links passing through a public server.
+  # deny-all by default; the notifier publishes over the internal `ntfynet`; the phone subscribes through
+  # `tailscale serve` (tailnet only). `upstream-base-url` makes ntfy send iOS only a content-free poll request
+  # (a hash of the topic and a message id) so the phone wakes up; the content itself stays on this machine.
+  ntfy:
+    <<: *hardened
+    image: binwiederhier/ntfy@sha256:874299b207a9815e7a0cf551b3a094241db7604fa2d274bbd86f569154b6ea51
+    command: ["serve"]
+    read_only: true
+    tmpfs: ["/tmp:size=16m"]
+    mem_limit: 128m
+    environment:
+      NTFY_BASE_URL: ${COVE_NTFY_PUBLIC_URL:-http://localhost:2586}
+      NTFY_LISTEN_HTTP: ":8080"
+      NTFY_BEHIND_PROXY: "true"
+      NTFY_AUTH_FILE: /var/lib/ntfy/user.db
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+      NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
+      NTFY_CACHE_DURATION: 24h
+      NTFY_UPSTREAM_BASE_URL: https://ntfy.sh
+      NTFY_ENABLE_SIGNUP: "false"
+      NTFY_ENABLE_LOGIN: "true"
+      NTFY_ENABLE_RESERVATIONS: "false"
+    volumes:
+      - ntfy_data:/var/lib/ntfy
+    networks: [ntfynet, edge]
+    ports: ["127.0.0.1:2586:8080"]
+
   # Pocket ID: passkey sign-in (OIDC provider). All state, including uploads, lives in its own
   # Postgres database (pocketid), so there is no volume and it is covered by the nightly backup.
   pocket-id:
@@ -271,5 +299,6 @@ networks:
     internal: true     # notifier <-> self-hosted ntfy only; no route to the internet, so nothing can reach a public ntfy
 
 volumes:
+  ntfy_data:
   pgdata:
   notes_blobs:
