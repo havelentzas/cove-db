@@ -73,6 +73,9 @@ pastel washes and blurred shadows (the user rejected that look as "too AI"). Cop
   `web[:<tailscale login>]` / `mcp:<client name>`) are identical. Add features here first, then expose them.
 - `app/src/cove/notes/service.py` — the only writer of notes (versions, 3-way merge, conflict copies,
   tombstones, blobs, device tokens). `notes/markdown.py` parses and renders Obsidian Markdown (sanitized with nh3).
+- `app/src/cove/notes/fitness.py` — Desk-format Health log: render/validate/log/read (writes only via
+  `notes.service.write_health_log`, scope `health:log`); `fitness_render.py` is the pure port of the Desk renderers,
+  checked against `tests/fixtures/fitness/golden.json`. See `docs/fitness.md`.
 - `app/src/cove/web/notes_api.py` — token-authenticated sync API `/api/notes/*`; `web/notes_web.py` — `/notes`
   pages and `/settings/devices`.
 - `app/src/cove/fabric/` — the integration layer: `core` (manifests, `ask`/`gather`, `Result`/`Unavailable`,

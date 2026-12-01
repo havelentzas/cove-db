@@ -196,6 +196,11 @@ def put_text(file_id: Any, path: str, content: str, base_version: int | None, ac
     - merged: your edit and a newer server edit were combined; "content" is the merged text.
     - conflict: overlapping edits; the server copy is kept and yours is saved as "conflict_copy".
     """
+    return _put_text(file_id, path, content, base_version, actor)
+
+
+def _put_text(file_id: Any, path: str, content: str, base_version: int | None, actor: str) -> dict:
+    """The write itself, with no scope check: `put_text` (notes:write) and `write_health_log` (health:log) wrap it."""
     fid, path = _uuid(file_id), normalize_path(path)
     kind = kind_for(path)
     if kind not in TEXT_KINDS:
@@ -707,6 +712,105 @@ def folder(path: str) -> dict | None:
     return node
 
 
+# ================================================================ Health log (fitness tools)
+# The fitness tools write only inside <health folder>/Log/ with their own narrow scope (health:log), so a token
+# that may log a meal can't touch the rest of the vault. Internal reads below skip the notes:read check for the
+# same reason; every public entry point is guarded in the table at the bottom.
+DEFAULT_HEALTH_FOLDER = "Areas/Health"
+HEALTH_LOG_DIRS = ("Meals", "Workouts", "Weigh-ins", "Water")
+
+
+def _health_folder() -> str:
+    from cove.fabric import services as fab_services   # local: the fabric imports service modules
+    raw = (fab_services.settings("notes") or {}).get("health_folder") or DEFAULT_HEALTH_FOLDER
+    return normalize_path(str(raw)).strip("/") or DEFAULT_HEALTH_FOLDER
+
+
+def _in_health_log(path: str) -> bool:
+    """True when `path` is inside <health folder>/Log/ (case-insensitive)."""
+    try:
+        p = normalize_path(path).lower()
+    except Invalid:
+        return False
+    return p.startswith(f"{_health_folder().lower()}/log/")
+
+
+def _live_files_under(prefix: str, limit: int = 2000, with_content: bool = False) -> list[dict]:
+    """Live notes whose path starts with `prefix` (a folder, case-insensitive). Unguarded; callers are guarded."""
+    like = prefix.strip("/").replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_") + "/%"
+    cols = META_COLS + (", body" if with_content else "")
+    with db.conn() as c:
+        rows = c.execute(f"SELECT {cols} FROM notes.files WHERE deleted_at IS NULL AND kind='note' AND path ILIKE %s "
+                         "ORDER BY path LIMIT %s", (like, max(1, min(int(limit), 5000)))).fetchall()
+    out = []
+    for r in rows:
+        m = _meta(r)
+        if with_content:
+            m["content"] = r["body"]
+        out.append(m)
+    return out
+
+
+def _live_file(path: str, with_content: bool = True) -> dict | None:
+    p = normalize_path(path)
+    with db.conn() as c:
+        row = c.execute(f"SELECT {META_COLS}, body FROM notes.files WHERE lower(path)=lower(%s) AND deleted_at IS NULL",
+                        (p,)).fetchone()
+    if not row:
+        return None
+    out = _meta(row)
+    if with_content:
+        out["content"] = row["body"]
+    return out
+
+
+def _live_by_entry_id(prefix: str, entry_id: str) -> list[dict]:
+    """Live notes under `prefix` whose frontmatter `id` equals `entry_id` (with content). Unguarded."""
+    like = prefix.strip("/").replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_") + "/%"
+    with db.conn() as c:
+        rows = c.execute(f"SELECT {META_COLS}, body FROM notes.files WHERE deleted_at IS NULL AND kind='note' "
+                         "AND path ILIKE %s AND frontmatter->>'id' = %s ORDER BY path LIMIT 20", (like, entry_id)).fetchall()
+    out = []
+    for r in rows:
+        m = _meta(r)
+        m["content"] = r["body"]
+        out.append(m)
+    return out
+
+
+def list_under(prefix: str, limit: int = 200) -> list[dict]:
+    """Metadata of the live notes under a folder (no content), for tools that scan a log folder."""
+    return _live_files_under(prefix, limit)
+
+
+def write_health_log(path: str, content: str, actor: str, base_version: int | None = None, replace: bool = False) -> dict:
+    """Write one note under <health folder>/Log/<Meals|Workouts|Weigh-ins|Water>/YYYY-MM/. Same result as put_text.
+
+    replace=False creates the note and raises PathTaken if the path exists. replace=True rewrites the existing note
+    at that path; pass the version you read as base_version so a concurrent edit is merged, not overwritten.
+    """
+    from cove.notes import fitness_render as fr   # local: keeps the module import order simple
+    p = normalize_path(path)
+    root = f"{_health_folder()}/Log/"
+    parts = p[len(root):].split("/") if p.lower().startswith(root.lower()) else []
+    if not (len(parts) == 3 and parts[0] in HEALTH_LOG_DIRS and re.fullmatch(r"\d{4}-\d{2}", parts[1])
+            and parts[2].endswith(".md") and parts[2] != ".md"):
+        raise Invalid(f"{p!r} is not a Health log path ({root}<Meals|Workouts|Weigh-ins|Water>/YYYY-MM/<name>.md)")
+    try:
+        fr.assert_no_tasks(content)
+    except ValueError as e:
+        raise Invalid(str(e)) from None
+    existing = _live_file(p, with_content=False)
+    if not replace:
+        if existing:
+            raise PathTaken(p, existing)
+        return _put_text(uuid.uuid4(), p, content, None, actor)
+    if not existing:
+        raise NotFound(f"no note at {p!r}")
+    return _put_text(existing["id"], existing["path"], content,
+                     base_version if base_version is not None else existing["version"], actor)
+
+
 # ================================================================== authorization
 # Every public function is checked against the caller's scopes (cove.auth.policy); a test fails if one is missing.
 from cove.auth import policy as _policy  # noqa: E402
@@ -715,6 +819,7 @@ _policy.guard(__name__, {
     _policy.PURE: ["sha256", "normalize_path", "kind_for", "guess_mime"],
     "notes:read": ["has_blob", "blob_file", "get", "get_by_path", "find", "changes", "manifest", "resolve",
                    "backlinks", "outgoing", "search", "folders", "tags", "history", "stats", "graph", "tree",
-                   "folder"],
+                   "folder", "list_under"],
     "notes:write": ["put_text", "put_attachment", "rename", "delete", "store_blob", "create_note", "append"],
+    "health:log": ["write_health_log"],
 })

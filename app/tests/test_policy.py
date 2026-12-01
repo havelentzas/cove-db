@@ -18,10 +18,10 @@ PUBLIC = "https://cove.test"
 def test_every_service_function_is_guarded():
     from cove.crm import fabric as people_fabric
     from cove.fabric import aggregate, core, events, services
-    from cove.notes import fabric as notes_fabric
+    from cove.notes import fabric as notes_fabric, fitness
     from cove.messages import fabric as messages_fabric, ingest, service as messages
     from cove.messages.importers import whatsapp
-    for module in (svc, notes, core, services, events, aggregate, people_fabric, notes_fabric, messages,
+    for module in (svc, notes, fitness, core, services, events, aggregate, people_fabric, notes_fabric, messages,
                    messages_fabric, ingest, whatsapp):
         assert policy.unguarded(module) == [], module.__name__
 
@@ -36,6 +36,12 @@ def test_every_mcp_tool_has_a_scope():
     from cove.mcp_server import TOOL_SCOPES
     assert anyio.run(_tool_names) == set(TOOL_SCOPES)
     assert set(TOOL_SCOPES.values()) <= policy.ALL | {None}
+
+
+def test_health_log_scope_is_never_granted_by_default():
+    assert "health:log" in policy.ALL
+    assert "health:log" not in policy.DEFAULT_AGENT_SCOPES
+    assert "health:log" not in policy.READ_ONLY
 
 
 def test_service_refuses_without_scope(database):

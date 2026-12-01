@@ -23,6 +23,7 @@ from mcp.types import ToolAnnotations
 from cove import context, fabric
 from cove.auth import policy, tokens
 from cove.crm import service as svc
+from cove.notes import fitness
 from cove.notes import service as notes
 
 INSTRUCTIONS = """cove-db holds the user's personal databases: People (a personal CRM: contacts as JSContact cards,
@@ -57,6 +58,9 @@ only when asked. Conversations the user hid from agents and one-time codes are n
 to get around that (e.g. via sql_query, which can't read messages anyway). Sender names come from People:
 without people:read you see phone numbers and emails instead.
 
+Fitness: to log meals, workouts, weigh-ins or water, use the log_* tools. Ask the user for every field; never
+fill gaps yourself. They are two-step: preview, user says yes, then confirm.
+
 Writes go through the domain tools (never SQL). Updating a contact needs its current `version`; on a
 version conflict, re-read the contact and retry. The user also edits this data in a web UI at
 http://127.0.0.1:8080, so re-read before editing rather than relying on stale results."""
@@ -77,6 +81,8 @@ TOOL_SCOPES: dict[str, str | None] = {
                                    "set_follow_up", "tag_contacts", "untag_contacts", "relate_contacts")},
     **{t: "notes:read" for t in ("search_notes", "get_note", "note_backlinks")},
     **{t: "notes:write" for t in ("create_note", "update_note", "append_to_note")},
+    **{t: "notes:read" for t in ("get_fitness_day", "list_fitness_logs", "get_fitness_targets")},
+    **{t: "health:log" for t in ("log_meal", "log_workout", "log_weigh_in", "log_water", "void_fitness_entry")},
     **{t: "messages:read" for t in ("search_messages", "get_conversation", "list_conversations", "message_activity",
                                     "awaiting_reply")},
     **{t: "messages:write" for t in ("link_handle", "set_conversation_agent_visible")},
@@ -328,6 +334,16 @@ async def export_vcard(contact_ids: list[str] | None = None, tag: str | None = N
 NOTES = {"service": "notes"}
 
 
+HEALTH_LOG_REFUSAL = ("The Health log is managed by the fitness tools (log_meal, log_workout, log_weigh_in, "
+                      "log_water, void_fitness_entry), which keep it in Desk's format. Use those; I won't write there "
+                      "with the general note tools.")
+
+
+async def _refuse_health_log(path: str) -> None:
+    if await _call(notes._in_health_log, path):
+        raise ToolError(HEALTH_LOG_REFUSAL)
+
+
 @mcp.tool(annotations=READ, meta=NOTES)
 async def search_notes(query: str | None = None, tag: str | None = None, folder: str | None = None,
                        limit: int = 20) -> list[dict]:
@@ -353,6 +369,7 @@ async def get_note(note: str) -> dict:
 async def create_note(path: str, content: str, ctx: Context) -> dict:
     """Create a new note at a vault path ("Inbox/Idea.md"; .md is added if missing). Use Obsidian Markdown:
     YAML frontmatter, [[wikilinks]], #tags. Fails if a note already exists at that path."""
+    await _refuse_health_log(path)
     res = await _call(notes.create_note, path, content, _actor(ctx))
     if res["status"] != "created":
         raise ToolError(f"a note already exists at {path!r}; use update_note or append_to_note")
@@ -366,6 +383,7 @@ async def update_note(note: str, content: str, expected_version: int, ctx: Conte
     reported. Prefer append_to_note for additions."""
     async def run():
         f = await _call(notes.find, note, with_content=False)
+        await _refuse_health_log(f["path"])
         return await _call(notes.put_text, f["id"], f["path"], content, expected_version, _actor(ctx))
     res = await run()
     return {k: v for k, v in res.items() if k != "content"}
@@ -377,6 +395,11 @@ async def append_to_note(note: str, text: str, ctx: Context, heading: str | None
     """Append Markdown to a note (by id, path or name), optionally at the end of a heading's section
     (the heading is created if absent). Creates the note if it doesn't exist. Safe to use while the user
     is editing: concurrent edits are merged."""
+    try:
+        target = (await _call(notes.find, note, with_content=False))["path"]
+    except ToolError:
+        target = note   # not found yet: append would create it at this path
+    await _refuse_health_log(target)
     res = await _call(notes.append, note, text, _actor(ctx), heading, create_if_missing)
     return {"status": res["status"], "file": res["file"]}
 
@@ -386,6 +409,125 @@ async def note_backlinks(note: str) -> list[dict]:
     """Notes that link to this note (by id, path or name)."""
     f = await _call(notes.find, note, with_content=False)
     return await _call(notes.backlinks, f["id"])
+
+
+# ============================================================== Fitness (Health log in the vault)
+@mcp.tool(annotations=WRITE, meta=NOTES)
+async def log_meal(eaten_date: str | None, eaten_time: str | None, meal: str | None, items: list[dict] | None,
+                   quick_total: dict | str | None, title: str | None, water_ml: int | None, hunger: int | str | None,
+                   fullness: int | str | None, hard_to_finish: bool | None, location: str | None,
+                   pill_taken: bool | str | None, tags: list[str] | str | None, notes: str | None,
+                   if_duplicate: str | None, confirm_token: str | None, ctx: Context) -> dict:
+    """Log a meal in the user's Health log (Obsidian, Desk format). Call this when the user tells you they ate
+    something.
+    Every parameter is required: ask the user for each one you don't know, and pass "skipped" only when they
+    decline. Never guess or estimate values yourself. First call with confirm_token null to get a preview;
+    read the summary to the user; only after they say yes, call again with the same arguments and the
+    returned confirm_token.
+
+    eaten_date YYYY-MM-DD and eaten_time HH:MM (24 hour, not in the future); meal one of breakfast, lunch, dinner,
+    snack, liquid, pre-workout, post-workout. items: list of {name, qty, unit (g|ml|piece|serving), kcal,
+    protein_g, carbs_g, fat_g (number or "skipped"), liquid (true|false)}. If the user only knows a calorie
+    total, pass items [] and quick_total {kcal, protein_g (number or "skipped")}; otherwise quick_total "not_used".
+    title (or "skipped"), water_ml drunk with it (0 if none), hunger and fullness 1-5 (or "skipped"),
+    hard_to_finish true|false, location Home|Campus|Work|Out|Travel|Other (or "skipped"), pill_taken true|false
+    (dinner only; otherwise "skipped"), tags (list or "skipped"), notes (or "skipped"), if_duplicate "refuse"
+    (default choice unless the user says to log it again) or "log_anyway", confirm_token null or the token."""
+    args = dict(eaten_date=eaten_date, eaten_time=eaten_time, meal=meal, items=items, quick_total=quick_total,
+                title=title, water_ml=water_ml, hunger=hunger, fullness=fullness, hard_to_finish=hard_to_finish,
+                location=location, pill_taken=pill_taken, tags=tags, notes=notes, if_duplicate=if_duplicate,
+                confirm_token=confirm_token)
+    return await _call(fitness.log_meal, args, _actor(ctx))
+
+
+@mcp.tool(annotations=WRITE, meta=NOTES)
+async def log_workout(date: str | None, time: str | None, session: str | None, intro: bool | None,
+                      deload: bool | None, travel: bool | None, duration_min: int | str | None,
+                      bodyweight_kg: float | str | None, exercises: list[dict] | None, energy: int | str | None,
+                      sleep_quality: int | str | None, soreness: int | str | None, mood: int | str | None,
+                      sleep_h: float | str | None, steps: int | str | None, cardio_min: int | str | None,
+                      cardio_type: str | None, notes: str | None, if_duplicate: str | None,
+                      confirm_token: str | None, ctx: Context) -> dict:
+    """Log a strength workout in the user's Health log (Obsidian, Desk format). Call this when the user tells
+    you about a session.
+    Every parameter is required: ask the user for each one you don't know, and pass "skipped" only when they
+    decline. Never guess or estimate values yourself. First call with confirm_token null to get a preview;
+    read the summary to the user; only after they say yes, call again with the same arguments and the
+    returned confirm_token.
+
+    date YYYY-MM-DD, time HH:MM (not in the future). session name (or "skipped"); intro, deload, travel
+    true|false; duration_min 5-240, bodyweight_kg 30-200, energy, sleep_quality, soreness, mood 1-5, sleep_h
+    0-14 in halves, steps, cardio_min 0-300, cardio_type, notes (each may be "skipped"). exercises: list of
+    {exercise, sets: [{weight_kg, reps, rpe (5-10 in halves or "skipped"), warmup true|false, note (or
+    "skipped")}], note (or "skipped")} with at least one working (non warm-up) set. if_duplicate "refuse" or
+    "log_anyway"; confirm_token null or the token."""
+    args = dict(date=date, time=time, session=session, intro=intro, deload=deload, travel=travel,
+                duration_min=duration_min, bodyweight_kg=bodyweight_kg, exercises=exercises, energy=energy,
+                sleep_quality=sleep_quality, soreness=soreness, mood=mood, sleep_h=sleep_h, steps=steps,
+                cardio_min=cardio_min, cardio_type=cardio_type, notes=notes, if_duplicate=if_duplicate,
+                confirm_token=confirm_token)
+    return await _call(fitness.log_workout, args, _actor(ctx))
+
+
+@mcp.tool(annotations=WRITE, meta=NOTES)
+async def log_weigh_in(date: str | None, time: str | None, weight_kg: float | None, standard: bool | None,
+                       waist_cm: float | str | None, chest_cm: float | str | None, arm_cm: float | str | None,
+                       thigh_cm: float | str | None, body_fat_pct: float | str | None, notes: str | None,
+                       if_duplicate: str | None, confirm_token: str | None, ctx: Context) -> dict:
+    """Log a weigh-in in the user's Health log (Obsidian, Desk format). Call this when the user tells you their
+    weight.
+    Every parameter is required: ask the user for each one you don't know, and pass "skipped" only when they
+    decline. Never guess or estimate values yourself. First call with confirm_token null to get a preview;
+    read the summary to the user; only after they say yes, call again with the same arguments and the
+    returned confirm_token.
+
+    date YYYY-MM-DD, time HH:MM (not in the future); weight_kg 30-200 (required, no skip); standard true if it
+    was morning, fasted, after the toilet; waist_cm, chest_cm, arm_cm, thigh_cm, body_fat_pct, notes (each may be
+    "skipped"); if_duplicate "refuse" or "log_anyway"; confirm_token null or the token."""
+    args = dict(date=date, time=time, weight_kg=weight_kg, standard=standard, waist_cm=waist_cm, chest_cm=chest_cm,
+                arm_cm=arm_cm, thigh_cm=thigh_cm, body_fat_pct=body_fat_pct, notes=notes, if_duplicate=if_duplicate,
+                confirm_token=confirm_token)
+    return await _call(fitness.log_weigh_in, args, _actor(ctx))
+
+
+@mcp.tool(annotations=WRITE, meta=NOTES)
+async def log_water(date: str | None, time: str | None, amount_ml: int | None, if_duplicate: str | None,
+                    ctx: Context) -> dict:
+    """Add water the user drank to that day's total. Ask for the amount and time; never guess. date YYYY-MM-DD,
+    time HH:MM, amount_ml 1-3000, if_duplicate "refuse" or "log_anyway" (currently water is never refused as a
+    duplicate). One call, no preview; the day's Water note is created or its total updated."""
+    args = dict(date=date, time=time, amount_ml=amount_ml, if_duplicate=if_duplicate)
+    return await _call(fitness.log_water, args, _actor(ctx))
+
+
+@mcp.tool(annotations=WRITE, meta=NOTES)
+async def void_fitness_entry(entry_id: str | None, void: bool | None, ctx: Context) -> dict:
+    """Mark a logged entry as void (or restore it with void false) when the user says it was wrong. Use
+    list_fitness_logs to find the id. This never deletes; void entries stay in the vault but don't count."""
+    return await _call(fitness.void_entry, entry_id, void, _actor(ctx))
+
+
+@mcp.tool(annotations=READ, meta=NOTES)
+async def get_fitness_day(date: str) -> dict:
+    """What the user logged for one nutrition day (YYYY-MM-DD; the day starts at 04:00 by default, so a 03:30
+    snack counts to the day before): totals, meals, workouts, weigh-ins, water, targets and what is left. Void
+    entries are listed but not counted. `coverage` says what could not be read; relay it."""
+    return await _call(fitness.day, date)
+
+
+@mcp.tool(annotations=READ, meta=NOTES)
+async def list_fitness_logs(kind: str = "all", since: str | None = None, until: str | None = None,
+                            include_void: bool = False, limit: int = 50) -> dict:
+    """List logged entries, newest first, as summaries with ids. kind is meal, workout, weigh-in, water or all;
+    since and until are YYYY-MM-DD (default: the last 7 days); limit up to 200."""
+    return await _call(fitness.list_logs, kind, since, until, include_void, limit)
+
+
+@mcp.tool(annotations=READ, meta=NOTES)
+async def get_fitness_targets(date: str) -> dict:
+    """The user's calorie, protein, fat, carb and water targets for a date, read from their Fitness targets note.
+    If `available` is false, tell the user and don't invent targets."""
+    return await _call(fitness.targets, date)
 
 
 # ============================================================== Messages

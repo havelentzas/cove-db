@@ -38,7 +38,7 @@ browser ──► cove /login ──► Pocket ID /authorize (passkey) ──►
 ## Permissions
 - **Workspace roles:** owner and editor can read and write; viewer can only read.
 - **Scopes** (`cove/auth/policy.py`): `people:read`, `people:write`, `notes:read`, `notes:write`, `notes:sync`,
-  `system:memory`, `system:sql`. What a request may do is its role's scopes, narrowed by its token's scopes.
+  `health:log` (Desk-format fitness writes; never in the default agent or read-only sets), `system:memory`, `system:sql`. What a request may do is its role's scopes, narrowed by its token's scopes.
   A token can never do more than its user's role, and if that user is demoted or removed, the token loses
   access immediately.
 - **One check, at the service layer:** every public function in `crm/service.py` and `notes/service.py` is

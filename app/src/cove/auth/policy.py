@@ -22,6 +22,8 @@ SCOPES = {
     "people:write": "Add and change contacts, conversations and circles",
     "notes:read": "Read notes and attachments",
     "notes:write": "Create and edit notes",
+    "health:log": "Log meals, workouts, weigh-ins and water in the Health log, and void or restore those entries. "
+                  "Nothing else in the vault",
     "notes:sync": "Two-way sync of the whole vault (the Obsidian plugin)",
     "messages:read": "Read your message archive (iMessage, SMS, WhatsApp)",
     "messages:write": "Curate messages: link senders to people, hide conversations from agents, archive",
