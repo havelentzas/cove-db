@@ -32,3 +32,19 @@ When Desk's game, xp-log, routine, daily or projects code changes:
 ## Run it
 Tests, away from the live stack: use a separate compose project and image tag (see CLAUDE.md, Common tasks).
 The page is at `/desk/today` on the web service once deployed.
+
+## Notifier (morning digest and deadline alerts)
+`notifier` container (`python -m cove.desk.notifier`, rules in `desk/rules.py`, publishing in `desk/ntfy.py`). Once a
+minute it checks each workspace; only while a rule's window is open does it build Desk's state.
+- Digest from 08:00 (window 4 h, then dropped, never sent late). Deadline pings from 09:00 (window 12 h) at 7, 3, 1 and 0
+  days out, plus one overdue ping. Quiet hours 22:30 to 07:30 hold everything. At most 8 pushes a day.
+- Ledger `desk.sent` (migration 009): the row is written before sending, so each key goes out at most once, even across
+  restarts. Statuses: sent, failed (not retried later), dropped (daily cap).
+- Content is counts and routine or note titles only. Items in `no_ai` notes and `Private/` never appear.
+- Settings (notes service settings): `desk_notify` (off to stop), `desk_digest_at`, `desk_deadline_at`,
+  `desk_quiet_start`, `desk_quiet_end`, `desk_notify_cap`.
+- Config in `.env` (never committed): `COVE_NTFY_URL` (the self-hosted ntfy, `http://ntfy:80`), `COVE_NTFY_TOPIC`,
+  `COVE_DESK_URL` (link opened when a notification is tapped). The `ntfy_token` secret is the publish token (may be empty).
+  The `ntfynet` network is internal: the notifier cannot reach a public ntfy server.
+- In Desk set Phone push to "CoveDB sends them" so Desk sends no phone pushes of its own.
+- `docker compose run --rm notifier python -m cove.desk.notifier --test` sends one labeled test notification.

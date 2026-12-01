@@ -34,6 +34,7 @@ def database():
         c.execute("DROP SCHEMA IF EXISTS meta CASCADE")
         c.execute("DROP SCHEMA IF EXISTS notes CASCADE")
         c.execute("DROP SCHEMA IF EXISTS messages CASCADE")
+        c.execute("DROP SCHEMA IF EXISTS desk CASCADE")
         c.execute("DROP SCHEMA IF EXISTS control CASCADE")
         for f in [*sorted(MIGRATIONS.glob("*.sql")), *sorted(CONTROL_MIGRATIONS.glob("*.sql"))]:
             c.execute(_up_sql(f))

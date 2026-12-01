@@ -127,6 +127,22 @@ services:
     networks: [db]
     volumes: []
 
+  # Desk notifier (docs/desk.md): morning digest + deadline alerts to the self-hosted ntfy. Idles unless
+  # COVE_NTFY_URL and COVE_NTFY_TOPIC are set in .env. Reaches Postgres and ntfy only (internal networks).
+  notifier:
+    <<: *app
+    command: ["python", "-m", "cove.desk.notifier"]
+    mem_limit: 256m
+    cpus: 0.5
+    environment:
+      <<: *app-env
+      COVE_NTFY_URL: ${COVE_NTFY_URL:-}
+      COVE_NTFY_TOPIC: ${COVE_NTFY_TOPIC:-}
+      COVE_DESK_URL: ${COVE_DESK_URL:-}
+    secrets: [app_password, ntfy_token]
+    networks: [db, ntfynet]
+    volumes: []
+
   # Pocket ID: passkey sign-in (OIDC provider). All state, including uploads, lives in its own
   # Postgres database (pocketid), so there is no volume and it is covered by the nightly backup.
   pocket-id:
@@ -245,11 +261,14 @@ secrets:
   pocketid_encryption_key: { file: ./secrets/pocketid_encryption_key.txt }
   pocketid_api_key:        { file: ./secrets/pocketid_api_key.txt }
   oidc_client_secret:      { file: ./secrets/oidc_client_secret.txt }   # written by scripts/setup-auth.sh
+  ntfy_token:              { file: ./secrets/ntfy_token.txt }           # publish token for the self-hosted ntfy (may be empty)
 
 networks:
   db:
     internal: true     # no route to the internet; only cove services can reach Postgres
   edge: {}
+  ntfynet:
+    internal: true     # notifier <-> self-hosted ntfy only; no route to the internet, so nothing can reach a public ntfy
 
 volumes:
   pgdata:

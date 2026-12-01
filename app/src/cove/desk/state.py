@@ -44,13 +44,15 @@ def build_deadlines(task_notes: list[dict], today: str, window: int = DEADLINE_W
     for n in task_notes:
         fm = n.get("frontmatter") or {}
         title = n.get("title") or _basename(n["path"])
+        flag = fm.get("no_ai")
+        no_ai = flag is True or (isinstance(flag, str) and flag.strip().lower() in ("true", "yes", "1"))
         due = dl.parse_due(fm.get("due"))
         status = fm.get("status")
         if due and not (isinstance(status, str) and dl.is_done_word(status)):
-            out.append({"title": title, "project": title, "due": due, "path": n["path"], "line": -1})
+            out.append({"title": title, "project": title, "due": due, "path": n["path"], "line": -1, "no_ai": no_ai})
         for t in dl.extract_tasks(n.get("content") or ""):
             if t["due"]:
-                out.append({"title": t["text"], "project": title, "due": t["due"], "path": n["path"], "line": t["line"]})
+                out.append({"title": t["text"], "project": title, "due": t["due"], "path": n["path"], "line": t["line"], "no_ai": no_ai})
     shown = []
     for d in dl.sort_deadlines(out):
         days = days_until(d["due"], today)

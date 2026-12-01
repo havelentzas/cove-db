@@ -18,3 +18,5 @@ put pocketid_db_url "postgres://pocketid:$(cat secrets/pocketid_db_password.txt)
 [ -e secrets/oidc_client_secret.txt ] || put oidc_client_secret ""
 # off-site provider credentials (KEY=value lines); empty until you configure off-site backups
 [ -e secrets/offsite_env.txt ] || put offsite_env ""
+# publish token for the self-hosted ntfy (docs/desk.md); empty until ntfy auth is set up
+[ -e secrets/ntfy_token.txt ] || put ntfy_token ""
