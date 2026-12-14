@@ -153,7 +153,7 @@ services:
   # (a hash of the topic and a message id) so the phone wakes up; the content itself stays on this machine.
   ntfy:
     <<: *hardened
-    image: binwiederhier/ntfy@sha256:874299b207a9815e7a0cf551b3a094241db7604fa2d274bbd86f569154b6ea51
+    image: binwiederhier/ntfy@sha256:921f9adcb8687d2e72904519b572f7dafdcba51fc37984d0df5466c88ec15559
     command: ["serve"]
     read_only: true
     tmpfs: ["/tmp:size=16m"]
